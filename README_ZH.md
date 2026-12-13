@@ -203,7 +203,11 @@ for s in .github/scripts/check-*.py; do python3 "$s"; done
 
 [Nightly Release](https://github.com/eltavine/Duck-Detector-Refactoring/releases) 会同时提供 APK 和 SDK AAR。
 
-参与开发前请阅读 [`CONTRIBUTING_ZH.md`](./CONTRIBUTING_ZH.md) 与 [`CODING_STANDARDS.md`](./CODING_STANDARDS.md)。
+## ADB 诊断与 MCP 服务（Fork 扩展）
+
+本 Fork 额外提供按需开启的只读 ADB 诊断 `ContentProvider`（构建参数 `-Pduckdetector.adbDiagnostics=true`）以及宿主机 CLI / stdio MCP 服务（`tools/duck-debug.py`、`tools/duck_mcp_server.py`），支持通过 ADB 获取结构化检测快照与事件流。详见 [`docs/guides/adb-diagnostics.md`](./docs/guides/adb-diagnostics.md) 与完整 [`docs/README.md`](./docs/README.md) 文档索引。
+
+参与开发前请阅读 [`CONTRIBUTING_ZH.md`](./CONTRIBUTING_ZH.md)、[`CODING_STANDARDS.md`](./CODING_STANDARDS.md) 与 [`AGENTS.md`](./AGENTS.md)。
 
 ## Release 签名
 

@@ -204,7 +204,11 @@ The same build also produces the headless SDK as one AAR, without any UI, publis
 
 The [Nightly release](https://github.com/eltavine/Duck-Detector-Refactoring/releases) includes the SDK AAR alongside the APK.
 
-Before contributing, read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and [`CODING_STANDARDS.md`](./CODING_STANDARDS.md).
+## ADB Diagnostics & MCP Server (Fork Extension)
+
+This fork also includes an opt-in read-only ADB diagnostics provider (`-Pduckdetector.adbDiagnostics=true`) and host CLI / stdio MCP server (`tools/duck-debug.py`, `tools/duck_mcp_server.py`) for querying structured reports over ADB. See [`docs/guides/adb-diagnostics.md`](./docs/guides/adb-diagnostics.md) and the full [`docs/README.md`](./docs/README.md) index.
+
+Before contributing, read [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`CODING_STANDARDS.md`](./CODING_STANDARDS.md), and [`AGENTS.md`](./AGENTS.md).
 
 ## Release signing
 

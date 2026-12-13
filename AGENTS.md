@@ -858,3 +858,13 @@ platform behavior
 ```
 
 Modularity must be preserved, coupling must remain minimal, platform behavior must be verified against the correct Android version and implementation, and security conclusions must never exceed the evidence collected.
+
+---
+
+# 28. Fork Extensions & Maintenance Contract (ADB Diagnostics & MCP)
+
+This fork extends `eltavine/Duck-Detector-Refactoring` with an opt-in diagnostics interface and host tooling while keeping default release builds isolated:
+
+- **Opt-in ADB Diagnostics APK (`-Pduckdetector.adbDiagnostics=true`)**: Builds the `-adb` suffixed Release APK (R8 enabled, JDWP disabled) exposing a read-only `ContentProvider` (`content://com.eltavine.duckdetector.diagnostics`) strictly restricted to the app UID, root (UID 0), and ADB shell (UID 2000). Never expose this provider in default non-diagnostics builds or loosen UID checks.
+- **Host CLI & MCP Server (`tools/duck-debug.py`, `tools/duck_adb_client.py`, `tools/duck_mcp_server.py`)**: Standard stdio MCP server and ADB CLI documented in [`docs/guides/adb-diagnostics.md`](docs/guides/adb-diagnostics.md). Validate changes with `python3 -m unittest tools/test_duck_mcp.py` alongside upstream `.github/scripts/check-*.py` policy checks.
+- **Workflow & Upstream Sync Hygiene**: Fork build automation lives in [`.github/workflows/build-adb-mcp.yml`](.github/workflows/build-adb-mcp.yml). When rebasing or merging `upstream/main`, preserve all `diagnostics/` Android sources, `tools/duck*`, `docs/guides/adb-diagnostics.md`, and `.github/policies/text-protocols.json` entries. Never commit device serials, private host paths, or signing secrets.
