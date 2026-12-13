@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from duck_adb_client import parse_bundle_output, validate_detector_id  # noqa: E402
+from duck_adb_client import DuckAdbClient, parse_bundle_output, validate_detector_id  # noqa: E402
 from duck_mcp_server import handle_message  # noqa: E402
 
 
@@ -99,6 +99,40 @@ class DuckMcpTests(unittest.TestCase):
 
     def test_mcp_notification_returns_none(self):
         self.assertIsNone(handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+    def test_content_wakes_and_retries_on_empty_or_provider_error(self):
+        client = DuckAdbClient(adb_path="adb")
+        calls: list[list[str]] = []
+        responses = iter(["Error while accessing provider:x", "", '{"attached":true}'])
+
+        def fake_run(args: list[str], timeout: float = 30.0) -> str:
+            calls.append(args)
+            return next(responses)
+
+        client._run = fake_run  # type: ignore[method-assign]
+        self.assertEqual('{"attached":true}', client._content("read", "--uri", "content://test"))
+        self.assertEqual(["shell", "input", "keyevent", "224"], calls[1])
+
+        client2 = DuckAdbClient(adb_path="adb")
+        responses2 = iter(["", "", ""])
+        client2._run = lambda args, timeout=30.0: next(responses2)  # type: ignore[method-assign]
+        with self.assertRaises(RuntimeError):
+            client2._content("read", "--uri", "content://test")
+
+    def test_chunqiu_handles_uiautomator_null_root_gracefully(self):
+        client = DuckAdbClient(adb_path="adb")
+        responses = iter([
+            "versionCode=79 minSdk=26\nversionName=4.6.6",
+            "",
+            "ERROR: null root node returned by UiTestAutomationBridge.",
+            "",
+        ])
+        client._run = lambda args, timeout=30.0: next(responses)  # type: ignore[method-assign]
+        rep = client.chunqiu_read_report(launch=False)
+        self.assertEqual("4.6.6", rep["version_name"])
+        self.assertEqual("79", rep["version_code"])
+        self.assertEqual([], rep["visible_texts"])
+        self.assertIn("null root node", rep["uiautomator_error"])
 
 
 if __name__ == "__main__":
