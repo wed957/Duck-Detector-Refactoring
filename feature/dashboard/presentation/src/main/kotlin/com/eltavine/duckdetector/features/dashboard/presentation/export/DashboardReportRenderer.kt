@@ -52,6 +52,11 @@ data class DashboardExport(
  */
 object DashboardReportRenderer {
 
+    /** The same detector detail used by the dashboard export, without its device-wide envelope. */
+    fun renderDetector(report: DetectorReport): String = buildString {
+        appendDetectorReport(report)
+    }
+
     fun render(export: DashboardExport): String = buildString {
         appendBanner(export)
         appendExecutiveSummary(export.overview)

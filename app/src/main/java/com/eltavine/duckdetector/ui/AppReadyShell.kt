@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eltavine.duckdetector.BuildConfig
 import com.eltavine.duckdetector.R
+import com.eltavine.duckdetector.diagnostics.AdbDiagnosticEffect
 import com.eltavine.duckdetector.core.detector.ConsentDecision
 import com.eltavine.duckdetector.core.detector.ConsentId
 import android.os.SystemClock
@@ -81,12 +82,9 @@ import com.eltavine.duckdetector.features.settings.ui.SettingsScreen
 import com.eltavine.duckdetector.features.settings.ui.licenses.OpenSourceLicensesScreen
 import com.eltavine.duckdetector.features.update.data.GitHubAccelerationStore
 import com.eltavine.duckdetector.features.update.domain.GitHubAcceleration
-import com.eltavine.duckdetector.features.update.domain.AvailableNightlyUpdate
-import com.eltavine.duckdetector.features.update.domain.UpdateInstallResult
 import com.eltavine.duckdetector.features.update.presentation.UpdateDownloadState
 import com.eltavine.duckdetector.features.update.presentation.shouldOfferGitHubAcceleration
 import com.eltavine.duckdetector.features.update.ui.GitHubAccelerationDialog
-import com.eltavine.duckdetector.features.update.ui.NightlyUpdateDialog
 import com.eltavine.duckdetector.features.update.ui.UpdateViewModel
 import com.eltavine.duckdetector.notifications.ScanProgressNotificationSnapshot
 import com.eltavine.duckdetector.notifications.ScanProgressNotifier
@@ -108,15 +106,7 @@ internal fun AppReadyShell(
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
-    val updateOpenFailedMessage = stringResource(R.string.update_open_failed)
     val updateDownloadFailedMessage = stringResource(R.string.update_download_failed)
-    val updateInstallPermissionMessage = stringResource(R.string.update_install_permission_required)
-    val updateApkUnavailableMessage = stringResource(R.string.update_apk_unavailable)
-    val updateInstallFailedMessage = stringResource(R.string.update_install_failed)
-    val fallbackCopiedOpenedMessage = stringResource(R.string.update_install_fallback_copied_opened)
-    val fallbackCopiedOnlyMessage = stringResource(R.string.update_install_fallback_copied_only)
-    val fallbackOpenedOnlyMessage = stringResource(R.string.update_install_fallback_opened_only)
-    val fallbackCopiedConfirmation = stringResource(R.string.update_install_link_copied)
     val scope = rememberCoroutineScope()
     val notifier = remember(appContext) { ScanProgressNotifier(appContext) }
     val updateFactory = remember(context) { updateViewModelFactory(context) }
@@ -136,9 +126,9 @@ internal fun AppReadyShell(
     val deviceProfile = DetectorFeatures.deviceProfile.rememberSession()
     // The scan coordinator, the dashboard and the export list detectors by id.
     val detectors = remember(detectorSessions) { detectorSessions.sortedBy { it.id.value } }
+    AdbDiagnosticEffect(detectors)
     val updateUiState by updateViewModel.uiState.collectAsStateWithLifecycle()
     val visibleUpdate = updateUiState.availableUpdate.takeIf { updateUiState.isDialogVisible }
-    val updateDialogPayload = rememberRetainedDialogPayload(visibleUpdate)
 
     val automaticUpdateCheckReady = gitHubAcceleration != null && !offerGitHubAcceleration
     LaunchedEffect(updateViewModel, automaticUpdateCheckReady) {
@@ -283,67 +273,14 @@ internal fun AppReadyShell(
             },
         )
 
-        updateDialogPayload.value?.let { availableUpdate ->
-            NightlyUpdateDialog(
-                show = visibleUpdate != null,
-                currentVersionName = BuildConfig.VERSION_NAME,
-                update = availableUpdate,
-                downloadState = updateUiState.download,
-                onDismiss = updateViewModel::dismissUpdate,
-                onDismissFinished = updateDialogPayload.onDismissFinished,
-                onViewChanges = {
-                    if (!openExternalUri(context, availableUpdate.compareUrl)) {
-                        Toast.makeText(
-                            context,
-                            updateOpenFailedMessage,
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                },
-                onConfirm = {
-                    when (updateUiState.download) {
-                        is UpdateDownloadState.Ready -> {
-                            when (val installResult = updateViewModel.installDownloaded()) {
-                                UpdateInstallResult.PermissionRequired -> Toast.makeText(
-                                    context,
-                                    updateInstallPermissionMessage,
-                                    Toast.LENGTH_LONG,
-                                ).show()
-
-                                UpdateInstallResult.ApkUnavailable,
-                                UpdateInstallResult.Failed -> {
-                                    val fallback = fallbackFromFailedLocalInstall(
-                                        result = installResult,
-                                        downloadUrl = updateUiState.availableUpdate?.downloadUrl,
-                                        copy = { url ->
-                                            copyPlainTextToClipboard(
-                                                context,
-                                                "Duck Detector APK",
-                                                url,
-                                                fallbackCopiedConfirmation,
-                                            )
-                                        },
-                                        open = { url -> openExternalUri(context, url) },
-                                    )
-                                    val message = when {
-                                        fallback?.let { it.copied && it.browserOpened } == true -> fallbackCopiedOpenedMessage
-                                        fallback?.copied == true -> fallbackCopiedOnlyMessage
-                                        fallback?.browserOpened == true -> fallbackOpenedOnlyMessage
-                                        installResult == UpdateInstallResult.ApkUnavailable -> updateApkUnavailableMessage
-                                        else -> updateInstallFailedMessage
-                                    }
-                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                                }
-
-                                UpdateInstallResult.Launched -> Unit
-                            }
-                        }
-
-                        else -> updateViewModel.downloadUpdate()
-                    }
-                },
-            )
-        }
+        AppUpdateDialogHost(
+            visibleUpdate = visibleUpdate,
+            availableUpdate = updateUiState.availableUpdate,
+            downloadState = updateUiState.download,
+            onDismiss = updateViewModel::dismissUpdate,
+            onInstallDownloaded = updateViewModel::installDownloaded,
+            onDownloadUpdate = updateViewModel::downloadUpdate,
+        )
 
         if (offerGitHubAcceleration) {
             GitHubAccelerationDialog(
