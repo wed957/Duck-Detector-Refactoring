@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eltavine.duckdetector.BuildConfig
 import com.eltavine.duckdetector.R
+import com.eltavine.duckdetector.diagnostics.AdbDiagnosticEffect
 import com.eltavine.duckdetector.core.detector.ConsentDecision
 import com.eltavine.duckdetector.core.detector.ConsentId
 import android.os.SystemClock
@@ -86,13 +87,14 @@ import com.eltavine.duckdetector.features.settings.ui.SettingsScreen
 import com.eltavine.duckdetector.features.settings.ui.licenses.OpenSourceLicensesScreen
 import com.eltavine.duckdetector.features.update.data.GitHubAccelerationStore
 import com.eltavine.duckdetector.features.update.domain.GitHubAcceleration
-import com.eltavine.duckdetector.features.update.domain.AvailableNightlyUpdate
-import com.eltavine.duckdetector.features.update.domain.UpdateInstallResult
 import com.eltavine.duckdetector.features.update.presentation.UpdateDownloadState
 import com.eltavine.duckdetector.features.update.presentation.shouldOfferGitHubAcceleration
 import com.eltavine.duckdetector.features.update.ui.GitHubAccelerationDialog
+<<<<<<< HEAD
 import com.eltavine.duckdetector.features.update.ui.NightlyUpdateDialog
 import com.eltavine.duckdetector.features.update.ui.UpdateDownloadFailureToast
+=======
+>>>>>>> 3f109d5a (feat(diagnostics): expose ADB snapshot/events provider, MCP server, and GitHub release workflow)
 import com.eltavine.duckdetector.features.update.ui.UpdateViewModel
 import com.eltavine.duckdetector.notifications.ScanProgressNotificationSnapshot
 import com.eltavine.duckdetector.notifications.ScanProgressNotifier
@@ -152,6 +154,7 @@ internal fun AppReadyShell(
     val deviceProfile = DetectorFeatures.deviceProfile.rememberSession()
     // The scan coordinator, the dashboard and the export list detectors by id.
     val detectors = remember(detectorSessions) { detectorSessions.sortedBy { it.id.value } }
+    AdbDiagnosticEffect(detectors)
     val updateUiState by updateViewModel.uiState.collectAsStateWithLifecycle()
     val miuixGlass = isMiuixGlassDetailsDialogActive()
     var nightlyHasGlassSlot by remember { mutableStateOf(false) }

@@ -25,11 +25,23 @@ plugins {
     id("io.github.xiaotong6666.uihelper.glasmio-assets")
 }
 
+val adbDiagnostics = providers.gradleProperty("duckdetector.adbDiagnostics")
+    .map(String::toBooleanStrict)
+    .orElse(false)
+
 android {
     namespace = "com.eltavine.duckdetector"
 
     defaultConfig {
         applicationId = "com.eltavine.duckdetector"
+        buildConfigField("boolean", "ADB_DIAGNOSTICS", adbDiagnostics.get().toString())
+    }
+
+    if (adbDiagnostics.get()) {
+        listOf("debug", "release").forEach { variant ->
+            sourceSets.getByName(variant).manifest.srcFile("src/diagnostics/AndroidManifest.xml")
+            buildTypes.getByName(variant).versionNameSuffix = "-adb"
+        }
     }
 
     // This fixture needs the app's assembled native library; its source stays with the feature.

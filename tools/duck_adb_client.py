@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""ADB bridge client for Duck Detector diagnostics and Chunqiu Native Check."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from typing import Any
+
+AUTHORITY = "content://com.eltavine.duckdetector.diagnostics"
+DUCK_PACKAGE = "com.eltavine.duckdetector"
+CHUNQIU_PACKAGE = "com.chunqiunativecheck"
+VALID_ID_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
+
+
+def find_adb() -> str:
+    env_adb = os.environ.get("DUCK_ADB_PATH")
+    if env_adb and Path(env_adb).exists():
+        return env_adb
+    command = shutil.which("adb")
+    if command:
+        return command
+    sdk = Path(os.environ.get("ANDROID_HOME", Path.home() / ".android-sdk"))
+    return str(sdk / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb"))
+
+
+def validate_detector_id(value: str) -> str:
+    if not VALID_ID_RE.fullmatch(value):
+        raise ValueError(f"Invalid detector id: {value!r}")
+    return value
+
+
+def parse_bundle_output(raw: str) -> dict[str, Any]:
+    """Parse `adb shell content call` text output into a structured dictionary."""
+    result: dict[str, Any] = {"raw": raw.strip()}
+    match = re.search(r"Bundle\[\{(.*)\}\]", raw, flags=re.DOTALL)
+    if not match:
+        return result
+    body = match.group(1)
+    for key in ("status", "message", "request_id"):
+        m = re.search(rf"(?:^|,\s*){key}=([^,\]]+)", body)
+        if m:
+            val = m.group(1).strip()
+            result[key] = int(val) if key == "request_id" and val.isdigit() else val
+    det_m = re.search(r"detectors=\[([^\]]*)\]", body)
+    if det_m:
+        items = [x.strip() for x in det_m.group(1).split(",") if x.strip()]
+        result["detectors"] = items
+    return result
+
+
+class DuckAdbClient:
+    def __init__(self, adb_path: str | None = None, serial: str | None = None) -> None:
+        self.adb_path = adb_path or find_adb()
+        self.serial = serial or os.environ.get("DUCK_ADB_SERIAL") or None
+
+    def _base_cmd(self) -> list[str]:
+        cmd = [self.adb_path]
+        if self.serial:
+            cmd += ["-s", self.serial]
+        return cmd
+
+    def _run(self, args: list[str], timeout: float = 30.0) -> str:
+        proc = subprocess.run(self._base_cmd() + args, capture_output=True, timeout=timeout)
+        output = proc.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        stderr = "\n".join(
+            line for line in proc.stderr.decode("utf-8", errors="replace").splitlines()
+            if not line.startswith(("* daemon not running;", "* daemon started successfully"))
+        ).strip()
+        if proc.returncode != 0:
+            raise RuntimeError(stderr or output or f"adb failed (exit {proc.returncode})")
+        return output
+
+    def _content(self, *args: str, timeout: float = 30.0) -> str:
+        output = self._run(["shell", "content", *args], timeout=timeout)
+        if output.startswith(("Error", "Exception")):
+            raise RuntimeError(output.strip())
+        return output
+
+    def devices(self) -> list[dict[str, str]]:
+        out = self._run(["devices", "-l"], timeout=10.0)
+        items: list[dict[str, str]] = []
+        for line in out.splitlines()[1:]:
+            parts = line.strip().split()
+            if len(parts) >= 2:
+                entry = {"serial": parts[0], "state": parts[1]}
+                for token in parts[2:]:
+                    if ":" in token:
+                        k, v = token.split(":", 1)
+                        entry[k] = v
+                items.append(entry)
+        return items
+
+    def status(self) -> dict[str, Any]:
+        return json.loads(self._content("read", "--uri", f"{AUTHORITY}/status"))
+
+    def snapshot(self, anomalies_only: bool = False) -> dict[str, Any]:
+        data = json.loads(self._content("read", "--uri", f"{AUTHORITY}/snapshot"))
+        if anomalies_only:
+            data["detectors"] = [
+                d for d in data.get("detectors", [])
+                if d.get("anomaly") or d.get("severity") in ("WARNING", "DANGER")
+            ]
+        return data
+
+    def report(self, detector: str = "all") -> str:
+        det = validate_detector_id(detector)
+        return self._content("read", "--uri", f"{AUTHORITY}/report/{det}")
+
+    def events(self, after: int = 0) -> dict[str, Any]:
+        if after < 0:
+            raise ValueError("after must be non-negative")
+        raw = self._content("read", "--uri", f"{AUTHORITY}/events?after={after}")
+        records = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        if not records or records[0].get("type") != "cursor":
+            raise RuntimeError("Missing diagnostic event cursor.")
+        return {"cursor": records[0], "events": records[1:]}
+
+    def launch(self, wait_attached: bool = True, timeout: float = 25.0) -> dict[str, Any]:
+        self._run([
+            "shell", "monkey", "-p", DUCK_PACKAGE,
+            "-c", "android.intent.category.LAUNCHER", "1",
+        ], timeout=15.0)
+        if not wait_attached:
+            return {"launched": True}
+        deadline = time.monotonic() + timeout
+        last_error = ""
+        while time.monotonic() < deadline:
+            try:
+                st = self.status()
+                if st.get("attached"):
+                    return st
+            except RuntimeError as exc:
+                last_error = str(exc)
+            time.sleep(0.6)
+        raise RuntimeError(f"Duck Detector did not attach within {timeout}s. {last_error}".strip())
+
+    def scan(
+        self,
+        detector: str = "all",
+        wait: bool = False,
+        timeout: float = 90.0,
+        poll_interval: float = 0.7,
+    ) -> dict[str, Any]:
+        det = validate_detector_id(detector)
+        raw = self._content("call", "--uri", AUTHORITY, "--method", "scan", "--arg", det)
+        parsed = parse_bundle_output(raw)
+        if not wait or parsed.get("status") != "QUEUED":
+            return parsed
+        deadline = time.monotonic() + timeout
+        target_ids = set(parsed.get("detectors") or [])
+        while time.monotonic() < deadline:
+            st = self.status()
+            detectors = st.get("detectors", [])
+            relevant = [d for d in detectors if not target_ids or d.get("id") in target_ids]
+            if relevant and all(d.get("ready") for d in relevant):
+                snap = self.snapshot()
+                snap["scan_request"] = parsed
+                return snap
+            time.sleep(max(0.3, poll_interval))
+        raise RuntimeError(f"Timed out waiting for scan ({det}) after {timeout}s.")
+
+    def chunqiu_read_report(self, launch: bool = False, wait_sec: float = 4.0) -> dict[str, Any]:
+        """Inspect Chunqiu Native Check version and visible UI check items via ADB."""
+        ver_raw = self._run(["shell", "dumpsys", "package", CHUNQIU_PACKAGE], timeout=15.0)
+        version_name = ""
+        version_code = ""
+        for line in ver_raw.splitlines():
+            s = line.strip()
+            if s.startswith("versionName="):
+                version_name = s.split("=", 1)[1]
+            elif s.startswith("versionCode="):
+                version_code = s.split()[0].split("=", 1)[1]
+        if launch:
+            self._run([
+                "shell", "monkey", "-p", CHUNQIU_PACKAGE,
+                "-c", "android.intent.category.LAUNCHER", "1",
+            ], timeout=15.0)
+            time.sleep(max(0.5, wait_sec))
+        dump_path = "/sdcard/Download/.cq_ui_dump.xml"
+        self._run(["shell", "uiautomator", "dump", dump_path], timeout=20.0)
+        xml_text = self._run(["shell", "cat", dump_path], timeout=15.0)
+        try:
+            self._run(["shell", "rm", "-f", dump_path], timeout=10.0)
+        except RuntimeError:
+            pass
+        texts: list[str] = []
+        seen: set[str] = set()
+        if xml_text.strip().startswith("<"):
+            root = ET.fromstring(xml_text)
+            for node in root.iter("node"):
+                for attr in ("text", "content-desc"):
+                    val = (node.attrib.get(attr) or "").strip()
+                    if val and val not in seen:
+                        seen.add(val)
+                        texts.append(val)
+        return {
+            "package": CHUNQIU_PACKAGE,
+            "version_name": version_name,
+            "version_code": version_code,
+            "visible_texts": texts,
+        }

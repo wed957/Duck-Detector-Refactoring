@@ -15,6 +15,10 @@
   ],
   "allowed": [
     {
+      "path": "app/src/main/java/com/eltavine/duckdetector/diagnostics/AdbDiagnosticProvider.kt",
+      "reason": "Adapts ADB content command methods, URI paths, read modes and the all selector into typed app requests; it does not parse detector verdict text."
+    },
+    {
       "path": "app/src/main/java/com/eltavine/duckdetector/startup/legal/AgreementScreen.kt",
       "reason": "Compares what the user typed with the agreement's shortcut answer; the text is user input."
     },
