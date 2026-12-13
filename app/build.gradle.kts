@@ -65,6 +65,7 @@ dependencies {
     implementation(project(":core:navigation"))
     implementation(project(":core:detector"))
     implementation(project(":core:evidence"))
+    implementation(project(":core:report"))
     implementation(project(":core:scan"))
     implementation(project(":core:ui"))
     implementation(project(":core:designsystem"))
@@ -97,11 +98,9 @@ dependencies {
     constraints {
         implementation(libs.androidx.tracing)
     }
-    testImplementation(project(":core:report"))
     testImplementation(project(":feature:deviceinfo:presentation"))
     testImplementation(libs.bundles.test.unit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(project(":core:report"))
     androidTestImplementation(project(":core:platform"))
     androidTestImplementation(project(":feature:selinux:data"))
     androidTestImplementation(project(":feature:nativeroot:data"))

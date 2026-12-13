@@ -77,11 +77,26 @@ class DuckAdbClient:
             raise RuntimeError(stderr or output or f"adb failed (exit {proc.returncode})")
         return output
 
-    def _content(self, *args: str, timeout: float = 30.0) -> str:
-        output = self._run(["shell", "content", *args], timeout=timeout)
-        if output.startswith(("Error", "Exception")):
-            raise RuntimeError(output.strip())
-        return output
+    def _wake_screen(self) -> None:
+        try:
+            self._run(["shell", "input", "keyevent", "224"], timeout=8.0)
+        except RuntimeError:
+            pass
+
+    def _content(self, *args: str, timeout: float = 30.0, allow_empty: bool = False) -> str:
+        last_error = ""
+        for attempt in range(2):
+            output = self._run(["shell", "content", *args], timeout=timeout)
+            failed = output.startswith(("Error", "Exception")) or (not allow_empty and not output.strip())
+            if not failed:
+                return output
+            last_error = output.strip() or (
+                "Empty response from Duck Detector provider (device may be sleeping or app frozen)"
+            )
+            if attempt == 0:
+                self._wake_screen()
+                time.sleep(0.5)
+        raise RuntimeError(last_error)
 
     def devices(self) -> list[dict[str, str]]:
         out = self._run(["devices", "-l"], timeout=10.0)
@@ -177,32 +192,44 @@ class DuckAdbClient:
                 version_name = s.split("=", 1)[1]
             elif s.startswith("versionCode="):
                 version_code = s.split()[0].split("=", 1)[1]
+        self._wake_screen()
         if launch:
             self._run([
                 "shell", "monkey", "-p", CHUNQIU_PACKAGE,
                 "-c", "android.intent.category.LAUNCHER", "1",
             ], timeout=15.0)
             time.sleep(max(0.5, wait_sec))
-        dump_path = "/sdcard/Download/.cq_ui_dump.xml"
-        self._run(["shell", "uiautomator", "dump", dump_path], timeout=20.0)
-        xml_text = self._run(["shell", "cat", dump_path], timeout=15.0)
-        try:
-            self._run(["shell", "rm", "-f", dump_path], timeout=10.0)
-        except RuntimeError:
-            pass
+        dump_path = "/data/local/tmp/.cq_ui_dump.xml"
         texts: list[str] = []
-        seen: set[str] = set()
-        if xml_text.strip().startswith("<"):
-            root = ET.fromstring(xml_text)
-            for node in root.iter("node"):
-                for attr in ("text", "content-desc"):
-                    val = (node.attrib.get(attr) or "").strip()
-                    if val and val not in seen:
-                        seen.add(val)
-                        texts.append(val)
-        return {
+        uiautomator_error = ""
+        try:
+            dump_out = self._run(["shell", "uiautomator", "dump", dump_path], timeout=20.0)
+            if "ERROR:" in dump_out:
+                uiautomator_error = dump_out.strip()
+            else:
+                xml_text = self._run(["shell", "cat", dump_path], timeout=15.0)
+                seen: set[str] = set()
+                if xml_text.strip().startswith("<"):
+                    root = ET.fromstring(xml_text)
+                    for node in root.iter("node"):
+                        for attr in ("text", "content-desc"):
+                            val = (node.attrib.get(attr) or "").strip()
+                            if val and val not in seen:
+                                seen.add(val)
+                                texts.append(val)
+        except RuntimeError as exc:
+            uiautomator_error = str(exc).strip()
+        finally:
+            try:
+                self._run(["shell", "rm", "-f", dump_path], timeout=10.0)
+            except RuntimeError:
+                pass
+        result: dict[str, Any] = {
             "package": CHUNQIU_PACKAGE,
             "version_name": version_name,
             "version_code": version_code,
             "visible_texts": texts,
         }
+        if uiautomator_error:
+            result["uiautomator_error"] = uiautomator_error
+        return result
