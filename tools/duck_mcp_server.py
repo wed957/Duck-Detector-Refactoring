@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import Any
+from typing import Any, BinaryIO
 
 from duck_adb_client import DuckAdbClient
 
 SERVER_NAME = "duck-detector-adb"
 SERVER_VERSION = "1.0.0"
 PROTOCOL_VERSION = "2024-11-05"
+MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16 MiB safety cap for framed JSON-RPC messages
+MAX_HEADER_LINES = 64
+MAX_LINE_BYTES = 16 * 1024 * 1024
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -207,31 +210,99 @@ def handle_message(msg: dict[str, Any], client_factory=_client) -> dict[str, Any
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(exc)}}
 
 
-def serve_stdio() -> int:
-    stdin = sys.stdin.buffer
-    stdout = sys.stdout.buffer
+def _write_reply(stdout: BinaryIO, reply: dict[str, Any]) -> None:
+    encoded = (json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8")
+    stdout.write(encoded)
+    stdout.flush()
+
+
+def _jsonrpc_error(code: int, message: str, req_id: Any = None) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _read_exact(stdin: BinaryIO, length: int) -> bytes | None:
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining > 0:
+        chunk = stdin.read(remaining)
+        if not chunk:
+            return None
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _read_framed_body(stdin: BinaryIO, first_header: bytes) -> tuple[bytes | None, str | None, bool]:
+    """Read a Content-Length framed payload. Returns (body, error_msg, eof)."""
+    raw_len = first_header.split(b":", 1)[1].strip()
+    try:
+        length = int(raw_len)
+    except ValueError:
+        return None, "Invalid Content-Length header", False
+
+    header_count = 1
     while True:
-        raw = stdin.readline()
+        hdr = stdin.readline(MAX_LINE_BYTES + 1)
+        if not hdr:
+            return None, None, True
+        if len(hdr) > MAX_LINE_BYTES:
+            return None, "Header line exceeds maximum allowed size", False
+        if hdr in (b"\r\n", b"\n"):
+            break
+        header_count += 1
+        if header_count > MAX_HEADER_LINES:
+            return None, "Too many headers in MCP frame", False
+
+    if length <= 0 or length > MAX_CONTENT_LENGTH:
+        return None, f"Content-Length out of bounds: {length}", False
+
+    body = _read_exact(stdin, length)
+    if body is None:
+        return None, None, True
+    return body, None, False
+
+
+def serve_stream(stdin: BinaryIO, stdout: BinaryIO, client_factory=_client) -> int:
+    while True:
+        raw = stdin.readline(MAX_LINE_BYTES + 1)
         if not raw:
             return 0
+        if len(raw) > MAX_LINE_BYTES:
+            _write_reply(stdout, _jsonrpc_error(-32700, "Message line exceeds maximum allowed size"))
+            while raw and not raw.endswith(b"\n"):
+                raw = stdin.readline(MAX_LINE_BYTES)
+            continue
         line = raw.strip()
         if not line:
             continue
+
         if line.lower().startswith(b"content-length:"):
-            length = int(line.split(b":", 1)[1].strip())
-            while True:
-                hdr = stdin.readline()
-                if not hdr or hdr in (b"\r\n", b"\n"):
-                    break
-            body = stdin.read(length)
-            msg = json.loads(body.decode("utf-8"))
+            payload_bytes, frame_err, eof = _read_framed_body(stdin, line)
+            if eof:
+                return 0
+            if frame_err is not None or payload_bytes is None:
+                _write_reply(stdout, _jsonrpc_error(-32700, frame_err or "Malformed MCP frame"))
+                continue
         else:
-            msg = json.loads(line.decode("utf-8"))
-        reply = handle_message(msg)
+            payload_bytes = line
+
+        try:
+            msg = json.loads(payload_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            _write_reply(stdout, _jsonrpc_error(-32700, f"Parse error: {exc}"))
+            continue
+
+        if not isinstance(msg, dict):
+            _write_reply(stdout, _jsonrpc_error(-32600, "Invalid Request: JSON-RPC message must be an object"))
+            continue
+
+        reply = handle_message(msg, client_factory=client_factory)
         if reply is not None:
-            encoded = (json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8")
-            stdout.write(encoded)
-            stdout.flush()
+            _write_reply(stdout, reply)
+
+
+def serve_stdio() -> int:
+    return serve_stream(sys.stdin.buffer, sys.stdout.buffer)
 
 
 if __name__ == "__main__":
