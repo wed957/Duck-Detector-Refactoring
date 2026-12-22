@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import unittest
@@ -11,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from duck_adb_client import DuckAdbClient, parse_bundle_output, validate_detector_id  # noqa: E402
-from duck_mcp_server import handle_message  # noqa: E402
+from duck_mcp_server import MAX_CONTENT_LENGTH, handle_message, serve_stream  # noqa: E402
 
 
 class FakeClient:
@@ -133,6 +134,27 @@ class DuckMcpTests(unittest.TestCase):
         self.assertEqual("79", rep["version_code"])
         self.assertEqual([], rep["visible_texts"])
         self.assertIn("null root node", rep["uiautomator_error"])
+
+    def test_serve_stream_framing_bounds_and_malformed_recovery(self):
+        ping_bytes = json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}).encode("utf-8")
+        stream_data = (
+            b"not-json\n"
+            b"[1, 2, 3]\n"
+            + f"Content-Length: {MAX_CONTENT_LENGTH + 1}\r\n\r\n".encode("ascii")
+            + f"Content-Length: {len(ping_bytes)}\r\n\r\n".encode("ascii")
+            + ping_bytes
+            + b"Content-Length: 999\r\n\r\ntruncated"
+        )
+        stdout = io.BytesIO()
+        rc = serve_stream(io.BytesIO(stream_data), stdout, client_factory=lambda _: FakeClient())
+        self.assertEqual(0, rc)
+        replies = [json.loads(line) for line in stdout.getvalue().decode("utf-8").splitlines() if line.strip()]
+        self.assertEqual(4, len(replies))
+        self.assertEqual(-32700, replies[0]["error"]["code"])
+        self.assertEqual(-32600, replies[1]["error"]["code"])
+        self.assertEqual(-32700, replies[2]["error"]["code"])
+        self.assertEqual(9, replies[3]["id"])
+        self.assertEqual({}, replies[3]["result"])
 
 
 if __name__ == "__main__":
