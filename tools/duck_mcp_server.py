@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from typing import Any, BinaryIO
 
@@ -15,6 +16,7 @@ PROTOCOL_VERSION = "2024-11-05"
 MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16 MiB safety cap for framed JSON-RPC messages
 MAX_HEADER_LINES = 64
 MAX_LINE_BYTES = 16 * 1024 * 1024
+MAX_HEADER_LINE_BYTES = 8192
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -129,6 +131,15 @@ def _client(args: dict[str, Any]) -> DuckAdbClient:
     return DuckAdbClient(serial=args.get("serial"))
 
 
+def _validated_number(args: dict[str, Any], key: str, default: float, upper: float) -> float:
+    value = args.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{key} must be a finite number")
+    if value < 0 or value > upper:
+        raise ValueError(f"{key} must be between 0 and {upper}")
+    return float(value)
+
+
 def dispatch_tool(name: str, args: dict[str, Any], client_factory=_client) -> Any:
     cli = client_factory(args)
     if name == "duck_status":
@@ -141,19 +152,19 @@ def dispatch_tool(name: str, args: dict[str, Any], client_factory=_client) -> An
         return cli.scan(
             detector=str(args.get("detector", "all")),
             wait=bool(args.get("wait", True)),
-            timeout=float(args.get("timeout", 90.0)),
+            timeout=_validated_number(args, "timeout", 90.0, 300.0),
         )
     if name == "duck_watch_events":
         return cli.events(after=int(args.get("after", 0)))
     if name == "duck_launch":
         return cli.launch(
             wait_attached=bool(args.get("wait_attached", True)),
-            timeout=float(args.get("timeout", 25.0)),
+            timeout=_validated_number(args, "timeout", 25.0, 300.0),
         )
     if name == "chunqiu_read_report":
         return cli.chunqiu_read_report(
             launch=bool(args.get("launch", False)),
-            wait_sec=float(args.get("wait_sec", 4.0)),
+            wait_sec=_validated_number(args, "wait_sec", 4.0, 30.0),
         )
     raise ValueError(f"Unknown tool: {name}")
 
@@ -232,25 +243,49 @@ def _read_exact(stdin: BinaryIO, length: int) -> bytes | None:
     return b"".join(chunks)
 
 
+def _drain_frame_headers(stdin: BinaryIO, current: bytes | None = None) -> None:
+    """Discard the remainder of a malformed header block through its blank line."""
+    line = current
+    while True:
+        if line is None:
+            line = stdin.readline(MAX_HEADER_LINE_BYTES + 1)
+            if not line:
+                return
+        if not line.endswith((b"\n", b"\r")):
+            while line and not line.endswith((b"\n", b"\r")):
+                line = stdin.readline(MAX_HEADER_LINE_BYTES + 1)
+                if not line:
+                    return
+        if line in (b"\r\n", b"\n"):
+            return
+        line = None
+
+
 def _read_framed_body(stdin: BinaryIO, first_header: bytes) -> tuple[bytes | None, str | None, bool]:
     """Read a Content-Length framed payload. Returns (body, error_msg, eof)."""
+    if len(first_header) > MAX_HEADER_LINE_BYTES:
+        _drain_frame_headers(stdin, first_header)
+        return None, "Header line exceeds maximum allowed size", False
     raw_len = first_header.split(b":", 1)[1].strip()
     try:
         length = int(raw_len)
     except ValueError:
+        _drain_frame_headers(stdin, first_header)
         return None, "Invalid Content-Length header", False
 
     header_count = 1
     while True:
-        hdr = stdin.readline(MAX_LINE_BYTES + 1)
+        hdr = stdin.readline(MAX_HEADER_LINE_BYTES + 1)
         if not hdr:
             return None, None, True
-        if len(hdr) > MAX_LINE_BYTES:
+        if len(hdr) > MAX_HEADER_LINE_BYTES:
+            _drain_frame_headers(stdin, hdr)
             return None, "Header line exceeds maximum allowed size", False
         if hdr in (b"\r\n", b"\n"):
             break
         header_count += 1
         if header_count > MAX_HEADER_LINES:
+            _drain_frame_headers(stdin)
             return None, "Too many headers in MCP frame", False
 
     if length <= 0 or length > MAX_CONTENT_LENGTH:
@@ -260,6 +295,11 @@ def _read_framed_body(stdin: BinaryIO, first_header: bytes) -> tuple[bytes | Non
     if body is None:
         return None, None, True
     return body, None, False
+
+
+
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"Invalid JSON constant: {value}")
 
 
 def serve_stream(stdin: BinaryIO, stdout: BinaryIO, client_factory=_client) -> int:
@@ -287,8 +327,8 @@ def serve_stream(stdin: BinaryIO, stdout: BinaryIO, client_factory=_client) -> i
             payload_bytes = line
 
         try:
-            msg = json.loads(payload_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            msg = json.loads(payload_bytes.decode("utf-8"), parse_constant=_reject_json_constant)
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             _write_reply(stdout, _jsonrpc_error(-32700, f"Parse error: {exc}"))
             continue
 

@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from duck_adb_client import DuckAdbClient, parse_bundle_output, validate_detector_id  # noqa: E402
-from duck_mcp_server import MAX_CONTENT_LENGTH, handle_message, serve_stream  # noqa: E402
+from duck_mcp_server import MAX_CONTENT_LENGTH, dispatch_tool, handle_message, serve_stream  # noqa: E402
 
 
 class FakeClient:
@@ -155,6 +155,46 @@ class DuckMcpTests(unittest.TestCase):
         self.assertEqual(-32700, replies[2]["error"]["code"])
         self.assertEqual(9, replies[3]["id"])
         self.assertEqual({}, replies[3]["result"])
+
+
+    def test_invalid_content_length_drains_and_recovers_next_frame(self):
+        ping = json.dumps({"jsonrpc": "2.0", "id": 10, "method": "ping"}).encode()
+        crlf = bytes([13, 10])
+        stream = b"Content-Length: nope" + crlf + b"X-Test: 1" + crlf + crlf + f"Content-Length: {len(ping)}".encode() + crlf + crlf + ping
+        out = io.BytesIO()
+        serve_stream(io.BytesIO(stream), out, client_factory=lambda _: FakeClient())
+        replies = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(-32700, replies[0]["error"]["code"])
+        self.assertEqual(10, replies[1]["id"])
+
+    def test_overlong_header_drains_and_recovers_next_frame(self):
+        ping = json.dumps({"jsonrpc": "2.0", "id": 11, "method": "ping"}).encode()
+        crlf = bytes([13, 10])
+        stream = b"Content-Length: 1 " + b"x" * 9000 + crlf + crlf + f"Content-Length: {len(ping)}".encode() + crlf + crlf + ping
+        out = io.BytesIO()
+        serve_stream(io.BytesIO(stream), out, client_factory=lambda _: FakeClient())
+        replies = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(-32700, replies[0]["error"]["code"])
+        self.assertEqual(11, replies[1]["id"])
+
+    def test_json_nonfinite_constants_are_rejected(self):
+        out = io.BytesIO()
+        serve_stream(io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":NaN}}\n'), out)
+        self.assertEqual(-32700, json.loads(out.getvalue())["error"]["code"])
+
+    def test_serial_and_wait_limits(self):
+        for serial in ("bad serial", "-serial"):
+            with self.assertRaises(ValueError):
+                DuckAdbClient(adb_path="adb", serial=serial)
+        client = DuckAdbClient(adb_path="adb")
+        with self.assertRaises(ValueError):
+            client.chunqiu_read_report(wait_sec=31)
+        with self.assertRaises(ValueError):
+            client.chunqiu_read_report(wait_sec=float("nan"))
+        factory = lambda _: FakeClient()
+        for key, value, name in (("timeout", 301, "duck_scan"), ("timeout", float("inf"), "duck_launch"), ("wait_sec", 31, "chunqiu_read_report")):
+            with self.assertRaises(ValueError):
+                dispatch_tool(name, {key: value}, factory)
 
 
 if __name__ == "__main__":

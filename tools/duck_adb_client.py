@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -58,7 +59,13 @@ def parse_bundle_output(raw: str) -> dict[str, Any]:
 class DuckAdbClient:
     def __init__(self, adb_path: str | None = None, serial: str | None = None) -> None:
         self.adb_path = adb_path or find_adb()
-        self.serial = serial or os.environ.get("DUCK_ADB_SERIAL") or None
+        selected_serial = serial if serial is not None else os.environ.get("DUCK_ADB_SERIAL")
+        if selected_serial == "":
+            selected_serial = None
+        if selected_serial is not None:
+            if not isinstance(selected_serial, str) or any(ch.isspace() for ch in selected_serial) or selected_serial.startswith("-"):
+                raise ValueError("serial must not contain whitespace or start with '-'")
+        self.serial = selected_serial
 
     def _base_cmd(self) -> list[str]:
         cmd = [self.adb_path]
@@ -183,6 +190,8 @@ class DuckAdbClient:
 
     def chunqiu_read_report(self, launch: bool = False, wait_sec: float = 4.0) -> dict[str, Any]:
         """Inspect Chunqiu Native Check version and visible UI check items via ADB."""
+        if isinstance(wait_sec, bool) or not isinstance(wait_sec, (int, float)) or not math.isfinite(wait_sec) or wait_sec < 0 or wait_sec > 30:
+            raise ValueError("wait_sec must be a finite number between 0 and 30")
         ver_raw = self._run(["shell", "dumpsys", "package", CHUNQIU_PACKAGE], timeout=15.0)
         version_name = ""
         version_code = ""
@@ -198,7 +207,11 @@ class DuckAdbClient:
                 "shell", "monkey", "-p", CHUNQIU_PACKAGE,
                 "-c", "android.intent.category.LAUNCHER", "1",
             ], timeout=15.0)
-            time.sleep(max(0.5, wait_sec))
+            remaining = max(0.5, float(wait_sec))
+            while remaining > 0:
+                step = min(0.25, remaining)
+                time.sleep(step)
+                remaining -= step
         dump_path = "/data/local/tmp/.cq_ui_dump.xml"
         texts: list[str] = []
         uiautomator_error = ""
