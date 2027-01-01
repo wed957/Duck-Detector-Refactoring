@@ -26,8 +26,10 @@ import com.eltavine.duckdetector.features.dangerousapps.domain.DangerousPackageV
 import com.eltavine.duckdetector.features.dangerousapps.domain.HmaCheckKind
 import com.eltavine.duckdetector.features.dangerousapps.domain.HmaCheckState
 import com.eltavine.duckdetector.features.dangerousapps.domain.PackageChangeHistoryState
+import com.eltavine.duckdetector.features.dangerousapps.domain.PackageInstallerProbeState
 import com.eltavine.duckdetector.features.dangerousapps.domain.ThanoxIpcState
 import com.eltavine.duckdetector.features.dangerousapps.domain.toDetectorStatus
+import com.eltavine.duckdetector.features.dangerousapps.presentation.copy.DangerousAppsCardCopyMapper
 import com.eltavine.duckdetector.features.dangerousapps.presentation.model.DangerousAppsCardModel
 import com.eltavine.duckdetector.features.dangerousapps.presentation.model.DangerousAppsDetailRowModel
 import com.eltavine.duckdetector.features.dangerousapps.presentation.model.DangerousAppsHeaderFact
@@ -63,6 +65,7 @@ class DangerousAppsCardModelMapper {
             },
             packageHistory = report.packageChangeHistory.takeIf { report.stage == DangerousAppsStage.READY }
                 ?.toCardModel(),
+            cardCopy = DangerousAppsCardCopyMapper().map(report),
         )
     }
 
@@ -98,12 +101,16 @@ class DangerousAppsCardModelMapper {
                 report.thanoxIpc.state == ThanoxIpcState.MATCHED -> "Thanox-compatible runtime service observed"
                 report.suspiciousSharedStorageDenied -> "Shared storage baseline denied"
                 report.suspiciousLowPmInventory -> "Package inventory unusually small"
+                report.oplusDebugPackages.visibilityMismatch -> OPLUS_MISMATCH
+                report.oplusDebugPackages.needsReview -> OPLUS_MATCH
                 report.packageVisibility == DangerousPackageVisibility.RESTRICTED -> "Inventory visibility limited"
                 report.packageVisibility == DangerousPackageVisibility.UNKNOWN -> "Package inventory unavailable"
                 report.behaviorChecks.any { it.state != HmaCheckState.CONSISTENT } -> "Behavior checks incomplete"
                 !report.thanoxIpc.complete -> "Thanox IPC check incomplete"
+                report.packageInstallerProbe.incomplete -> "PackageInstaller probe incomplete"
                 report.packageChangeHistory.state != PackageChangeHistoryState.AVAILABLE -> "Package change history incomplete"
                 report.packageChangeHistory.matchedTargets.isNotEmpty() -> "Package change history observed"
+                report.oplusDebugPackages.incomplete -> OPLUS_INCOMPLETE
                 else -> "No known risky packages"
             }
         }
@@ -125,6 +132,14 @@ class DangerousAppsCardModelMapper {
                 report.behaviorChecks.any {
                     it.kind == HmaCheckKind.INPUT_METHOD_PACKAGE_VISIBILITY && it.state == HmaCheckState.INCONSISTENT
                 } -> "The current default input method remains registered with the system, but PackageManager reports its package as missing."
+
+                report.behaviorChecks.any {
+                    it.kind == HmaCheckKind.ABSENT_PACKAGE_CONTROL && it.state == HmaCheckState.INCONSISTENT
+                } -> "Two random package queries returned unexpected objects between successful caller controls."
+
+                report.behaviorChecks.any {
+                    it.kind == HmaCheckKind.SERVICE_STACK && it.state == HmaCheckState.INCONSISTENT
+                } -> "StrictMode reported service and bridge frames together. The stack does not authenticate a remote service or identify a module."
 
                 report.behaviorChecks.any { it.state == HmaCheckState.INCONSISTENT } ->
                     "Controlled interface checks observed inconsistent exception, broadcast callback, UID visibility or seccomp getpriority behavior. These signals do not identify a specific hiding module."
@@ -159,6 +174,9 @@ class DangerousAppsCardModelMapper {
                 report.suspiciousLowPmInventory ->
                     "PackageManager reported a full inventory surface but returned only ${report.packageManagerVisibleCount} visible packages. That is unusually low for a modern device and can happen under HMA-style whitelist filtering."
 
+                report.oplusDebugPackages.visibilityMismatch -> OPLUS_DIFFERENCE_DETAIL
+                report.oplusDebugPackages.needsReview -> OPLUS_RECORD_DETAIL
+
                 report.packageVisibility == DangerousPackageVisibility.RESTRICTED ->
                     "createPackageContext + ZipFile, open APK descriptor, and storage-side probes still ran, but a clean result may under-report installed tools when PackageManager visibility is scoped."
 
@@ -172,11 +190,22 @@ class DangerousAppsCardModelMapper {
                 !report.thanoxIpc.complete ->
                     "The Thanox IPC check was unavailable or its reply could not be identified. No package presence or concealment is inferred from this response."
 
+                report.packageInstallerProbe.state == PackageInstallerProbeState.CONTROL_MISMATCH ->
+                    "The two random absent package controls or the caller-package control did not agree, so blacklist targets were not evaluated by the PackageInstaller session probe."
+
+                report.packageInstallerProbe.state == PackageInstallerProbeState.PARTIAL ->
+                    "The PackageInstaller session probe evaluated ${report.packageInstallerProbe.evaluatedTargets} of ${report.packageInstallerProbe.totalTargets} target(s); failed or skipped targets are not treated as absent."
+
+                report.packageInstallerProbe.state == PackageInstallerProbeState.UNAVAILABLE ->
+                    "The PackageInstaller session probe was unavailable, so absence from this probe is inconclusive."
+
                 report.packageChangeHistory.state != PackageChangeHistoryState.AVAILABLE ->
                     "The package change history query did not complete successfully. Its missing evidence cannot establish that monitored packages have not appeared."
 
                 report.packageChangeHistory.matchedTargets.isNotEmpty() ->
                     "This boot's package change history includes ${report.packageChangeHistory.matchedTargets.size} monitored package(s). Current installation and running state are unconfirmed; normal removal can leave the same evidence."
+
+                report.oplusDebugPackages.incomplete -> OPLUS_INCOMPLETE_DETAIL
 
                 else ->
                     "PackageManager, createPackageContext + ZipFile, open APK descriptors, storage, loopback, IPC, accessibility, and native package-path probes did not surface known high-risk tools."

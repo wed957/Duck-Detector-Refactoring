@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/ic_launcher-playstore.png" alt="DuckDetector logo" width="128">
+  <img src="docs/assets/duckdetector-logo.png" alt="DuckDetector logo" width="128">
 </p>
 
 <h1 align="center">DuckDetector</h1>
@@ -81,9 +81,13 @@ Dangerous Apps also compares controlled broadcast/package-query behavior, kernel
 
 Android 15–17 additionally compare non-instant UID permissions with fresh package associations. A repeated discrepancy with passing controls produces a warning. It does not identify a hiding module and does not require the target process to run. UID association rechecks bypass Java client caches.
 
+On supported Oplus builds, Dangerous Apps compares `Settings.Secure.debug_package` with PackageManager. A monitored name or a visibility difference is a clue for review. It does not establish installation or concealment. See the [scope and verification notes](./feature/dangerousapps/EVIDENCE.md#oplus-debug-package-records).
+
 The SELinux area also retains an app-zygote SID-table query/registration experiment. Repeated discrepancies are supporting warnings; synchronized policy hiding can leave no discrepancy. Controlled privileged-context writes run in a disposable child with malformed/stock controls; recognition and ordinary-app timing are supporting warnings, an app-zygote AVC lookup-count profile is informational only, and negative observations cannot exclude hidden policy. Access failures and incomplete experiments remain explicit coverage states. See the [SELinux evidence record](./feature/selinux/EVIDENCE.md) for source references and device-validation limits.
 
 `Play Integrity Fix` refers to local indicators associated with integrity-spoofing modifications; DuckDetector does not return an official Google Play Integrity API verdict. The TEE area evaluates Android KeyStore and attestation evidence, including certificate chains, security levels, revocation data, and selected KeyMint, StrongBox, and Soter behavior where supported. RKP build metadata is displayed as informational certificate metadata; its approval values do not determine CTS status, including on RKP V3.
+
+On Android 12 and later, the [TEE operation check](./feature/tee/EVIDENCE.md#operation-error-path) records acceptance of additional authenticated data (AAD) during signing as a device implementation detail. It does not affect the tamper score. The check separately flags AES-GCM operations that accept AAD after plaintext or accept an abort after rejecting late AAD with `INVALID_TAG`.
 
 If an authenticated RKP certificate includes [Verified Boot state](./feature/tee/EVIDENCE.md#rkp-verified-boot) in provisioning key 8, TEE warns when the value differs from `green`. This state was recorded at provisioning and may differ from the current boot state.
 

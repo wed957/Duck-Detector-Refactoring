@@ -29,6 +29,11 @@ val adbDiagnostics = providers.gradleProperty("duckdetector.adbDiagnostics")
     .map(String::toBooleanStrict)
     .orElse(false)
 
+val packagedLocaleFilters = rootProject.file("app/locale_filters.txt")
+    .readLines()
+    .map(String::trim)
+    .filter { it.isNotEmpty() && !it.startsWith("#") }
+
 android {
     namespace = "com.eltavine.duckdetector"
 
@@ -42,6 +47,11 @@ android {
             sourceSets.getByName(variant).manifest.srcFile("src/diagnostics/AndroidManifest.xml")
             buildTypes.getByName(variant).versionNameSuffix = "-adb"
         }
+    }
+
+    // Ship only the translations offered by AppLanguage and declared in locales_config.xml.
+    androidResources {
+        localeFilters += packagedLocaleFilters
     }
 
     // This fixture needs the app's assembled native library; its source stays with the feature.
@@ -66,8 +76,12 @@ registerInstallerCanaryAssets(
 generateDetectorCards(packageName = "com.eltavine.duckdetector.ui")
 
 dependencies {
+    implementation(project(":core:copy"))
     implementation(libs.uihelper)
+    implementation(libs.androidx.annotation)
+    implementation(libs.glasmio.core)
     implementation(libs.miuix.ui)
+    implementation(libs.miuix.blur)
     implementation(libs.miuix.nav)
     implementation(project(":core:navigation"))
     implementation(project(":core:detector"))

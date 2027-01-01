@@ -17,10 +17,6 @@
 
 package com.eltavine.duckdetector.startup.legal
 
-import io.github.xiaotong6666.uihelper.adaptive.AdaptiveButton
-import io.github.xiaotong6666.uihelper.mode.UiMode
-import io.github.xiaotong6666.uihelper.mode.LocalUiMode
-
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,14 +44,12 @@ import androidx.compose.material.icons.outlined.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
-import com.eltavine.duckdetector.core.ui.components.DuckIcon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,7 +59,14 @@ import com.eltavine.duckdetector.core.designsystem.theme.DuckTheme
 import com.eltavine.duckdetector.core.designsystem.theme.DuckTypography
 import com.eltavine.duckdetector.core.designsystem.theme.MotionTokens
 import com.eltavine.duckdetector.core.ui.components.DetectorHairline
+import com.eltavine.duckdetector.core.ui.components.DuckIcon
+import io.github.xiaotong6666.uihelper.adaptive.AdaptiveButton
 import io.github.xiaotong6666.uihelper.adaptive.AdaptiveContent
+import io.github.xiaotong6666.uihelper.miuix.effect.LocalMiuixBlurBackdrop
+import io.github.xiaotong6666.uihelper.miuix.effect.MiuixBlurredChrome
+import io.github.xiaotong6666.uihelper.miuix.effect.miuixChromeColor
+import io.github.xiaotong6666.uihelper.mode.LocalUiMode
+import io.github.xiaotong6666.uihelper.mode.UiMode
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
@@ -75,92 +76,89 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 /**
  * The bar pinned below the agreement: the countdown, the arithmetic check and the button that
  * becomes active once the reader has scrolled to the end, waited and answered.
- *
- * [onContentHeightChanged] reports the bar's height without the navigation bar or keyboard
- * beneath it, which is the part of the document the bar covers.
  */
 @Composable
 internal fun AgreementConsentPanel(
     countdown: Int,
     timerComplete: Boolean,
-    num1: Int,
-    num2: Int,
-    isAddition: Boolean,
+    question: String,
     answerState: TextFieldState,
     mathCorrect: Boolean,
     isScrolledToBottom: Boolean,
     canProceed: Boolean,
     buttonScale: Float,
     onAgree: () -> Unit,
-    onContentHeightChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val conditions: @Composable () -> Unit = {
+        ConditionRow(
+            icon = Icons.Rounded.Timer,
+            text = if (timerComplete) {
+                stringResource(R.string.timer_elapsed)
+            } else {
+                stringResource(R.string.timer_waiting, countdown)
+            },
+            isComplete = timerComplete,
+        )
+
+        ConditionRow(
+            icon = Icons.Outlined.VerticalAlignBottom,
+            text = if (isScrolledToBottom) {
+                stringResource(R.string.fully_reviewed)
+            } else {
+                stringResource(R.string.scroll_to_bottom)
+            },
+            isComplete = isScrolledToBottom,
+            showTopSeparator = true,
+        )
+
+        ConditionRow(
+            icon = Icons.Outlined.Calculate,
+            text = question,
+            isComplete = mathCorrect,
+            showTopSeparator = true,
+        ) {
+            AgreementAnswerField(state = answerState, isCorrect = mathCorrect)
+        }
+    }
+
     AdaptiveContent(
         miuix = {
-            Column(
-                modifier = modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            val backdrop = LocalMiuixBlurBackdrop.current
+            MiuixBlurredChrome(
+                backdrop = backdrop,
+                modifier = modifier.fillMaxWidth().background(miuixChromeColor(blurActive = backdrop != null)),
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { size -> onContentHeightChanged(size.height) }
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    MiuixCard(
-                        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-                        insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    DetectorHairline()
+                    Column(
+                        modifier = Modifier
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        ConditionRow(
-                            icon = Icons.Rounded.Timer,
-                            text = if (timerComplete) {
-                                stringResource(R.string.timer_elapsed)
-                            } else {
-                                stringResource(R.string.timer_waiting, countdown)
-                            },
-                            isComplete = timerComplete,
-                        )
-
-                        ConditionRow(
-                            icon = Icons.Outlined.VerticalAlignBottom,
-                            text = if (isScrolledToBottom) {
-                                stringResource(R.string.fully_reviewed)
-                            } else {
-                                stringResource(R.string.scroll_to_bottom)
-                            },
-                            isComplete = isScrolledToBottom,
-                            showTopSeparator = true,
-                        )
-
-                        ConditionRow(
-                            icon = Icons.Outlined.Calculate,
-                            text = "$num1 ${if (isAddition) "+" else "-"} $num2 =",
-                            isComplete = mathCorrect,
-                            showTopSeparator = true,
-                        ) {
-                            AgreementAnswerField(state = answerState, isCorrect = mathCorrect)
+                        MiuixCard(modifier = Modifier.fillMaxWidth()) {
+                            conditions()
                         }
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            AgreeButton(
-                                canProceed = canProceed,
-                                buttonScale = buttonScale,
-                                onAgree = onAgree,
-                            )
-                            MiuixText(
-                                text = stringResource(R.string.agreement_acknowledgement),
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
+                        AgreeButton(
+                            canProceed = canProceed,
+                            buttonScale = buttonScale,
+                            onAgree = onAgree,
+                        )
+                        MiuixText(
+                            text = stringResource(R.string.agreement_acknowledgement),
+                            style = MiuixTheme.textStyles.footnote1,
+                            textAlign = TextAlign.Center,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.safeDrawing))
             }
         },
         material = {
@@ -174,9 +172,7 @@ internal fun AgreementConsentPanel(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { size -> onContentHeightChanged(size.height) },
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     DetectorHairline()
@@ -195,35 +191,7 @@ internal fun AgreementConsentPanel(
                                 .background(color = palette.groupedInset, shape = MaterialTheme.shapes.large)
                                 .padding(vertical = if (glass) 6.dp else 0.dp),
                         ) {
-                            ConditionRow(
-                                icon = Icons.Rounded.Timer,
-                                text = if (timerComplete) {
-                                    stringResource(R.string.timer_elapsed)
-                                } else {
-                                    stringResource(R.string.timer_waiting, countdown)
-                                },
-                                isComplete = timerComplete,
-                            )
-
-                            ConditionRow(
-                                icon = Icons.Outlined.VerticalAlignBottom,
-                                text = if (isScrolledToBottom) {
-                                    stringResource(R.string.fully_reviewed)
-                                } else {
-                                    stringResource(R.string.scroll_to_bottom)
-                                },
-                                isComplete = isScrolledToBottom,
-                                showTopSeparator = true,
-                            )
-
-                            ConditionRow(
-                                icon = Icons.Outlined.Calculate,
-                                text = "$num1 ${if (isAddition) "+" else "-"} $num2 =",
-                                isComplete = mathCorrect,
-                                showTopSeparator = true,
-                            ) {
-                                AgreementAnswerField(state = answerState, isCorrect = mathCorrect)
-                            }
+                            conditions()
                         }
                         AgreeButton(
                             canProceed = canProceed,
@@ -250,7 +218,7 @@ private fun AgreeButton(
     buttonScale: Float,
     onAgree: () -> Unit,
 ) {
-    if (LocalUiMode.current == UiMode.Glasmio) {
+    if (LocalUiMode.current == UiMode.Glasmio || LocalUiMode.current == UiMode.Fluent) {
         AdaptiveButton(
             prominent = true,
             onClick = { if (canProceed) onAgree() },

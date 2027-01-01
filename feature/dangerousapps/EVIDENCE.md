@@ -8,6 +8,18 @@ The Dangerous Apps detector asks whether root managers, hooking frameworks and s
 
 ## Signals
 
+### Random package controls and optional StrictMode stack evidence
+
+- Observable signal: getPackageInfo replies for the caller before and after two independently generated package names. A separate experimental row counts service-like StrictMode stacks that contain a bridge marker in the same violation.
+- Producing subsystem: PackageManager, application package visibility, Binder reply processing and thread-local StrictMode policy.
+- Mechanism: run ordinary queries on a dedicated bounded worker. Keep no generated names or raw stacks. Apply a direct listener for the duration of those calls and restore the previous policy in finally. Count matching calls separately, so duplicate callbacks in one query do not multiply evidence.
+- References: [package visibility](https://developer.android.com/training/package-visibility), [ThreadPolicy.Builder](https://developer.android.com/reference/android/os/StrictMode.ThreadPolicy.Builder), frameworks/base core/java/android/app/ApplicationPackageManager.java, core/java/android/os/{Parcel,StrictMode}.java and services/core/java/com/android/server/pm/ComputerEngine.java on android-13.0.0_r1 and android-16.0.0_r2. Android 10 uses PackageManagerService.java. API 37 SDK sources confirm the Binder violation and listener paths.
+- Applicability: package controls on API 29–37. Stack observation on API 33–37. No Activity is launched and the application thread policy is unchanged.
+- Visibility limits: NameNotFoundException may reflect filtering. A service may supply no qualifying violation. The listener receives a Violation, not authenticated provenance or every Binder frame. OEM and instrumented builds may add frames.
+- Result states: two matching unexpected return patterns bracketed by valid caller replies warrant review. Denial, failed controls, timeout and a single unexpected reply remain distinct. Stack evidence requires co-occurrence in at least two queries for a warning. Missing stacks stay inconclusive.
+- Interpretation: the bridge names from the comparison catalog are discovery-only heuristics. Neither row establishes installation, proves HMA, or adds a hidden-package result. They share their queries.
+- Validation: two API 36 emulator scans returned the expected package controls with no eligible remote stack. HmaPackageControlTest covers mixed replies, denied and absent controls, unrelated stacks and repeated callbacks.
+
 ### PackageManager inventory
 
 - Observable signal: installed packages from PackageManager, and targets PackageManager omits although other methods find them.
@@ -18,6 +30,76 @@ The Dangerous Apps detector asks whether root managers, hooking frameworks and s
 - Visibility limits: restricted visibility is reported; hidden-from-PackageManager findings are only computed under full visibility.
 - Result states: detected, hidden from PackageManager, restricted, clean.
 - Interpretation: an installed target is a finding at its category's severity; hiding from PackageManager is stronger.
+
+### Oplus debug package records
+
+- Observable signal: exact monitored names in the current user's `Settings.Secure.debug_package` value
+  and names that the applicable PackageManager queries cannot resolve. Only monitored names and
+  aggregate counts leave the probe. It stores no setting value, unrelated identity or exception text.
+- Producing subsystem: SettingsProvider serves the secure setting. [QiuVQ67's report in #558](https://github.com/eltavine/Duck-Detector-Refactoring/issues/558)
+  attributes its contents to the Oplus SecurityPermission package receiver on a Chinese OnePlus
+  Ace 6 running ColorOS 17 (API 37, test app targeting 35). The writer, installation sources and
+  removal timing have no verified public contract. The probe makes no assumption about cleanup.
+- Mechanism: split on ASCII commas, trim whitespace, ignore empty separators and deduplicate
+  case-sensitively. Accept nonempty ASCII package segments starting with a letter, up to 223
+  characters in total. Match the full catalog locally. Scoped checks call `getPackageInfo` only
+  for the caller and names in this feature's four manifest queries. An existing full, non-anomalous
+  application inventory containing the caller and a well-formed record allow one
+  `getInstalledPackages(0)` query. Require the caller and at least 60 distinct packages in that
+  list before expanding point queries to other names. This reuses the inventory anomaly threshold
+  as a conservative minimum, without treating a large list as proof of permission.
+- References: Android [Settings.Secure](https://developer.android.com/reference/android/provider/Settings.Secure),
+  [package visibility declarations](https://developer.android.com/training/package-visibility/declaring),
+  [PackageManager](https://developer.android.com/reference/android/content/pm/PackageManager) and
+  [UserManager](https://developer.android.com/reference/android/os/UserManager). In
+  [SettingsProvider](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java)
+  `getSecureSetting` resolves the user and checks readability. The annotation check applies to
+  known fields on the inspected Android 12, 14, 16 and 17 r1 tags. The API 37
+  [Settings](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/provider/Settings.java)
+  client does not declare this key. Vendors can restrict or omit it.
+  [ApplicationPackageManager](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ApplicationPackageManager.java)
+  translates a null package result to `NameNotFoundException`.
+  [ComputerEngine](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/pm/ComputerEngine.java)
+  filters both point and list queries using the same package visibility subsystem, including
+  [AppsFilterUtils](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/pm/AppsFilterUtils.java).
+  [UserManagerService.getProfileIdsLU](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/pm/UserManagerService.java)
+  limits the profile view. The parser uses a conservative subset of
+  [FrameworkParsingPackageUtils.validateName](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/content/pm/parsing/FrameworkParsingPackageUtils.java).
+- Applicability: public APIs on supported Android versions (min 29, target 37) across ABIs.
+  OPPO, Oplus, OnePlus and realme brand or manufacturer values only select candidates. Other
+  firmware, overseas variants and the target-37 app on ColorOS have no device validation here.
+  The [MT Manager download](https://mt.cc/download/) marked 2.26.13-clone (26122081) declares
+  `bin.mt.plus.canary` in its manifest, checked with Build Tools 37.0.0 `aapt2 dump badging`.
+- Visibility limits: a missing name must produce `NameNotFoundException` between successful
+  caller controls. Any positive inventory observation vetoes absence. Conflicting replies,
+  denial or query failure reduce coverage. Re-read the setting before reporting a match or
+  difference. A changed or unreadable record invalidates those observations. Framework caches,
+  stale or edited settings, package changes and OEM filtering remain possible. Secondary users,
+  additional visible profiles and failed profile checks make missing names inconclusive.
+  Even one enabled profile cannot rule out other users or vendor clones. Android visibility
+  scope cannot establish a separate OEM privacy grant or guarantee that the OS shows no prompt.
+- Result states: unsupported, empty or absent, denied, unavailable, malformed, unstable, over the 65,536
+  character input limit, or available with explicit scope and limitations. Malformed entries
+  restrict comparisons to declared names. At most 512 distinct entries receive point queries,
+  prioritizing monitored names. On failure stop the loop. Cancellation propagates.
+- Interpretation: ordinary sideloads can populate the setting. Only a stable catalog match or
+  a qualified visibility discrepancy warrants a warning. The two PM calls share a filter and
+  count as one comparison. No setting observation adds an installed hit, hidden package or HMA
+  corroboration. Incomplete applicable checks prevent an otherwise clear result.
+
+The Android 16 arm64 emulator `google/sdk_gphone64_arm64/emu64a:16/BE2A.250530.026.D1/13818094:user/release-keys`
+(API 36, patch 2025-07-05) skipped the probe with its real build identity. The target-37
+instrumentation APK had the four queries and no broad package permission by default. For a disposable
+emulator, set the secure fixture to `org.frknkrc44.hma_oss,app.example.fixture` and run
+`OplusDebugPackageRuntimeTest` with `-e oplusFixture true`. Only the vendor gate is substituted.
+Repeat with `-e expectVisible true` after installing a code-free APK using the first package name,
+then uninstall it and repeat without that flag. Reapply the same fixture for each run. Repeat all
+three cases with a temporary test-only manifest declaring `android.permission.QUERY_ALL_PACKAGES`
+and `-e expectFull true`. The scoped test compared only the declared target. The full test compared
+both names and included the unrelated missing entry in the count without retaining its identity.
+Both modes reported the monitored name as unresolved only before installation and after removal.
+These tests exercise the public readers and manifest scope. They do not test an Oplus writer or
+an actual hiding module.
 
 ### Package changes since boot
 
@@ -95,6 +177,55 @@ Use `expectHistoryMatch false` before installation and while the fixture is inst
 visibility. After complete removal, use `true`; after reboot use `false`. These expectations describe
 the tested stock API 36 host, not a requirement for all supported systems. A host that explicitly
 queries the target or has broad visibility can also observe its installation-time change.
+
+### PackageInstaller session existence probe
+
+- Observable signal: a failing `MODE_INHERIT_EXISTING` PackageInstaller session returns a different
+  callback signature for a registered package than for absent package names. The probe stages only a
+  10-byte invalid `base.apk`, never launches `EXTRA_INTENT`, and retains no session identifiers.
+- Producing subsystem: `PackageInstallerSession.validateApkInstallLocked()` and the internal
+  `PackageManagerInternal` snapshot lookup it performs before parsing staged files.
+- Mechanism: Android 16 `validateApkInstallLocked()` calls `snapshotComputer().getPackageInfo(
+  params.appPackageName, GET_SIGNATURES | MATCH_STATIC_SHARED_AND_SDK_LIBRARIES, userId)` (line
+  3589-3598; Android 14 line 3067-3076). A null result throws `INSTALL_FAILED_INVALID_APK` with
+  `Missing existing base package`. When the package exists, validation continues and parsing the
+  invalid staged file throws `INSTALL_PARSE_FAILED_NOT_APK`. The validation failure is handled by
+  `handleStreamValidateAndCommit()` (Android 16 line 2313-2329), which destroys the session and
+  calls `dispatchSessionFinished()` without sending `MSG_INSTALL` or entering `handleInstall()`;
+  the failure callback carries `EXTRA_STATUS`, `EXTRA_LEGACY_STATUS`, and `EXTRA_STATUS_MESSAGE`
+  only (Android 16 `sendOnPackageInstalled` line 5607-5652). `MODE_INHERIT_EXISTING` is accepted
+  from ordinary callers by `PackageInstallerService.createSessionInternal()` (line 848-854).
+- References: AOSP Android 16 [PackageInstallerSession](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r1/services/core/java/com/android/server/pm/PackageInstallerSession.java),
+  Android 14 [PackageInstallerSession](https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/services/core/java/com/android/server/pm/PackageInstallerSession.java),
+  Android 16 [PackageInstallerService](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r1/services/core/java/com/android/server/pm/PackageInstallerService.java),
+  and [PackageManager](https://developer.android.com/reference/android/content/pm/PackageManager).
+- Applicability: Android 14+ (API 34+) where the internal snapshot lookup occurs before staged-file
+  parsing; earlier releases return `UNSUPPORTED` without probing. No permission, hidden API, native
+  code, or global hook is used.
+- Controls: two independently generated absent package names must return the same signature, and
+  the caller package control must differ from that absent baseline. Only then are blacklist targets
+  evaluated. Each target signature is compared with the absent baseline; no fixed legacy error code
+  is assumed, so a vendor that renumbers errors consistently does not break the relative comparison.
+- Result states: available, partial, control mismatch, unavailable, unsupported. A timeout, missing
+  extras, or exception on a target makes coverage partial and is never treated as absence.
+- Interpretation: a target whose callback signature differs from the agreeing absent baseline is
+  evidence of an installed package, including when full PackageManager inventory omits it. A hit
+  does not identify a hiding module or prove root access; a clean probe cannot exclude unknown
+  package names.
+- Visibility limits: the oracle bypasses public package-visibility filtering because the lookup uses
+  the internal snapshot, so a hit for a package absent from full PackageManager inventory is hidden
+  evidence. Targets already present in full inventory are skipped because PackageManager already
+  records them. A hook that rewrites the internal snapshot or a vendor that collapses both failure
+  paths into one signature can produce false negatives; the positive caller control only detects
+  collapsed behavior. Each target consumes one short-lived session and leaves normal PMS session
+  lifecycle traces, though no notification or UI is shown. The probe cannot enumerate unknown
+  package names.
+- Validation: JVM regressions cover agreeing/disagreeing/timed-out random controls, caller-package
+  control mismatch, relative vendor error-code shifts, missing legacy key fallback, partial
+  timeout/failure handling, budget exhaustion, unsupported releases, unavailable driver and
+  cancellation. Presentation regressions cover hidden-danger, warning hits, incomplete states,
+  unsupported, and default compatibility. Device/runtime validation on an emulator or physical
+  device is still pending.
 
 ### Filesystem and provider methods
 

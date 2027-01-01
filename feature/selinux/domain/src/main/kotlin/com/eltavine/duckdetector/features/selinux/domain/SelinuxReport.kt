@@ -17,6 +17,8 @@
 
 package com.eltavine.duckdetector.features.selinux.domain
 
+import com.eltavine.duckdetector.features.selinux.domain.copy.SelinuxText
+
 enum class SelinuxStage {
     LOADING,
     READY,
@@ -33,9 +35,13 @@ enum class SelinuxPolicyWeakness {
 data class SelinuxCheckResult(
     val method: String,
     val status: String,
+    /** Typed presentation copy for [status]; canonical [status] stays unchanged for export. */
+    val statusCopy: SelinuxText? = null,
     val isSecure: Boolean?,
     val permissionDenied: Boolean,
     val details: String? = null,
+    /** Typed presentation copy for [details]; canonical [details] stays unchanged for export. */
+    val detailCopy: List<SelinuxText>? = null,
     val dirtyPolicyTrusted: Boolean = false,
     /** The oracle that produced this result, for the ones the report reads beyond their text. */
     val oracle: SelinuxOracle? = null,
@@ -60,6 +66,10 @@ data class SelinuxCheckResult(
     val statusAbi: SelinuxStatusAbiReading? = null,
     /** Contexts recognized by the completed, controlled Netlink socket probe. */
     val socketContextDetections: List<String> = emptyList(),
+    /** The ordinary-process TIOCSTI boundary probe's reading; set only on that oracle's result. */
+    val tiocstiBoundary: SelinuxTiocstiBoundaryReading? = null,
+    /** The isolated-domain app-data access probe's reading; set only on that oracle's result. */
+    val isolatedBoundary: SelinuxIsolatedBoundaryReading? = null,
 ) {
     override fun toString(): String = "$method: $status"
 }
@@ -81,6 +91,7 @@ enum class SelinuxPolicyNoteKind {
 data class SelinuxPolicyNote(
     val kind: SelinuxPolicyNoteKind,
     val text: String,
+    val textCopy: SelinuxText? = null,
 )
 
 data class SelinuxPolicyAnalysis(

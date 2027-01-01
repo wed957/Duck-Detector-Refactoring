@@ -28,6 +28,8 @@ import com.eltavine.duckdetector.features.lsposed.data.native.LSPosedNativeHeapE
 import com.eltavine.duckdetector.features.lsposed.data.native.LSPosedNativeHeapSample
 import com.eltavine.duckdetector.features.lsposed.data.probes.LegacySystemServerProbe
 import com.eltavine.duckdetector.features.lsposed.data.probes.LegacyBinderTimingProbe
+import com.eltavine.duckdetector.features.lsposed.data.probes.pm.PackageManagerProbePolicy
+import com.eltavine.duckdetector.features.lsposed.data.probes.pm.PackageManagerValidationProbe
 import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedBinderProbe
 import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedClassLoaderCensusCorrelator
 import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedBridgeFieldProbe
@@ -53,6 +55,10 @@ import com.eltavine.duckdetector.features.lsposed.domain.LSPosedSignal
 import com.eltavine.duckdetector.features.lsposed.domain.LSPosedSignalGroup
 import com.eltavine.duckdetector.features.lsposed.domain.LSPosedSignalSeverity
 import com.eltavine.duckdetector.features.lsposed.domain.LSPosedStage
+import com.eltavine.duckdetector.features.lsposed.domain.copy.LSPosedCopyKey
+import com.eltavine.duckdetector.features.lsposed.domain.copy.localized
+import com.eltavine.duckdetector.features.lsposed.domain.copy.lsposedLiteral
+import com.eltavine.duckdetector.features.lsposed.domain.copy.lsposedText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -72,6 +78,8 @@ class LSPosedRepository(
     private val logcatProbe: LSPosedLogcatProbe = LSPosedLogcatProbe(),
     private val dirtyPolicyProbe: LSPosedDirtyPolicyProbe = LSPosedDirtyPolicyProbe(),
     private val isolatedProbeManager: IsolatedHelperProbeManager = IsolatedHelperProbeManager(context.applicationContext),
+    private val packageManagerProbe: PackageManagerValidationProbe =
+        PackageManagerValidationProbe(context.applicationContext),
 ) : DetectorScanner<LSPosedReport> {
 
     private val appContext = context.applicationContext
@@ -97,6 +105,11 @@ class LSPosedRepository(
         val binderResult = binderProbe.run()
         val serverObservation = LegacySystemServerProbe.run(appContext)
         val timingObservation = ScanExecutionGate.exclusivePhase { LegacyBinderTimingProbe.run() }
+        val packageManagerObservation = runCatching { packageManagerProbe.observe() }
+            .getOrElse { failure ->
+                if (failure is CancellationException) throw failure
+                PackageManagerProbePolicy.unavailable(failure.message)
+            }
         val zygotePermissionResult = zygotePermissionProbe.run(appContext, isolatedProbeManager.collectProcessGroups())
         val runtimeArtifactResult = runtimeArtifactProbe.run(appContext.packageName)
         val logcatResult = logcatProbe.run()
@@ -146,6 +159,7 @@ class LSPosedRepository(
             addAll(hookCallbackResult.signals)
             addAll(binderResult.signals)
             addAll(serverObservation.signals)
+            addAll(packageManagerSignal(packageManagerObservation))
             addAll(timingObservation.signals)
             addAll(zygotePermissionResult.signals)
             addAll(runtimeArtifactResult.signals)
@@ -169,6 +183,7 @@ class LSPosedRepository(
             logcatAvailable = logcatResult.available,
             dirtyPolicyAvailable = dirtyPolicyResult.available,
             startupIo = startupIo,
+            packageManagerObservation = packageManagerObservation,
             legacyServerCoverageLimited = serverObservation.coverageLimited,
             legacyTimingCoverageLimited = timingObservation.coverageLimited,
             lsposedPolicyRuleExposed = dirtyPolicyResult.lsposedFileReadAllowed == true &&
@@ -196,6 +211,7 @@ class LSPosedRepository(
                 heapAssessment = heapAssessment,
                 loaderCensus = loaderCensus,
                 signals = signals,
+                packageManagerObservation = packageManagerObservation,
             ),
             managerPackageCount = packageResult.managerPackageCount,
             moduleAppCount = packageResult.moduleAppCount,
@@ -234,6 +250,11 @@ class LSPosedRepository(
             else LSPosedSignalSeverity.WARNING,
             detail = "${trace.group}\n${trace.detail}",
             detailMonospace = true,
+        ).localized(
+            label = nativeTraceLabelCopy(trace.label),
+            value = lsposedText(
+                if (trace.group == "ART") LSPosedCopyKey.SV_ART_REGISTRY else LSPosedCopyKey.SV_MAPPED,
+            ),
         )
     }
 
@@ -296,7 +317,7 @@ internal fun buildEarlyHeapSignal(
         },
         detailMonospace = true,
         heapEvidence = early.matches.firstOrNull(),
-    )
+    ).localized(LSPosedCopyKey.SL_EARLY_HEAP)
 }
 
 private fun LSPosedHeapEvidence.describeMatch(): String = buildString {

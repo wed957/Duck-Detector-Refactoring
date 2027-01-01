@@ -17,6 +17,7 @@
 package com.eltavine.duckdetector.features.settings.ui
 
 import com.eltavine.duckdetector.core.designsystem.theme.DuckMiuixStyle
+import com.eltavine.duckdetector.features.settings.presentation.model.AppLanguage
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -34,6 +35,7 @@ import com.eltavine.duckdetector.features.settings.ui.components.AboutSection
 import com.eltavine.duckdetector.features.settings.ui.components.ContributorNameWordmark
 import com.eltavine.duckdetector.features.settings.ui.components.ContributorsSection
 import com.eltavine.duckdetector.features.settings.ui.components.ImportantSection
+import com.eltavine.duckdetector.features.settings.ui.components.LanguageSettingItem
 import com.eltavine.duckdetector.features.settings.ui.components.MiuixStyleSettingItem
 import com.eltavine.duckdetector.features.settings.ui.components.ConsentPermissionButton
 import com.eltavine.duckdetector.features.settings.ui.components.SettingsGroup
@@ -52,6 +54,7 @@ internal fun SettingsMiuixPage(
     onCheckForUpdates: () -> Unit,
     onUiModeChange: (UiMode) -> Unit,
     onMiuixStyleChange: (DuckMiuixStyle) -> Unit,
+    onAppLanguageChange: (AppLanguage) -> Unit,
     onOpenLicenses: () -> Unit,
     scaffoldPadding: PaddingValues,
     pageModifier: Modifier,
@@ -86,6 +89,20 @@ internal fun SettingsMiuixPage(
                 }
             }
         }
+        item(key = "language") {
+            SettingsSection(title = stringResource(R.string.settings_section_language)) {
+                val languages = AppLanguage.entries
+                SettingsGroup {
+                    LanguageSettingItem(
+                        title = stringResource(R.string.settings_language_title),
+                        description = stringResource(R.string.settings_language_description),
+                        items = languages.map { stringResource(it.settingsLanguageLabelRes()) },
+                        selectedIndex = languages.indexOf(uiState.appLanguage),
+                        onItemSelected = { onAppLanguageChange(languages[it]) },
+                    )
+                }
+            }
+        }
         item(key = "detection-options") {
             SettingsSection(title = stringResource(R.string.settings_section_detection)) {
                 SettingsGroup {
@@ -101,6 +118,7 @@ internal fun SettingsMiuixPage(
             SettingsSection(title = stringResource(R.string.settings_section_network)) {
                 SettingsGroup {
                     SettingsSwitchItem(controlRows.gitHubAcceleration)
+                    SettingsSwitchItem(controlRows.automaticUpdateChecks)
                 }
             }
         }

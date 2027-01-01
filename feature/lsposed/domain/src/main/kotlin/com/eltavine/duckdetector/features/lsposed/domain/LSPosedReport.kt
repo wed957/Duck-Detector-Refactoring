@@ -17,6 +17,9 @@
 
 package com.eltavine.duckdetector.features.lsposed.domain
 
+import com.eltavine.duckdetector.features.lsposed.domain.copy.LSPosedMethodCopy
+import com.eltavine.duckdetector.features.lsposed.domain.copy.LSPosedSignalCopy
+
 enum class LSPosedStage {
     LOADING,
     READY,
@@ -68,6 +71,7 @@ enum class LSPosedProbe {
     STARTUP_IO,
     NATIVE_TRACE,
     ART_CLASSLOADER,
+    PACKAGE_MANAGER,
 }
 
 data class LSPosedSignal(
@@ -81,6 +85,8 @@ data class LSPosedSignal(
     val detailMonospace: Boolean = false,
     /** Typed raw heap evidence. Not an attribution or a separate positive signal. */
     val heapEvidence: LSPosedHeapEvidence? = null,
+    /** Localizable copy; canonical [label], [value] and [detail] remain the English export. */
+    val copy: LSPosedSignalCopy? = null,
 )
 
 data class LSPosedHeapEvidence(
@@ -130,6 +136,7 @@ enum class LSPosedMethod(val label: String) {
     NATIVE_HEAP("Native heap"),
     NATIVE_LIBRARY("Native library"),
     ART_CLASSLOADERS("ART ClassLoaders"),
+    PACKAGE_MANAGER_PROBE("Package Manager validation"),
     SIGNAL_SUMMARY("Signal summary"),
 }
 
@@ -138,6 +145,8 @@ data class LSPosedMethodResult(
     val summary: String,
     val outcome: LSPosedMethodOutcome,
     val detail: String,
+    /** Localizable copy; canonical [label], [summary] and [detail] remain the English export. */
+    val copy: LSPosedMethodCopy? = null,
 ) {
     val label: String
         get() = method.label
@@ -182,6 +191,7 @@ data class LSPosedReport(
     val legacyServerCoverageLimited: Boolean = false,
     val legacyTimingCoverageLimited: Boolean = false,
     val startupIo: LSPosedStartupIo? = null,
+    val packageManagerObservation: LSPosedPackageManagerObservation = LSPosedPackageManagerObservation(),
 ) {
     val dangerSignalCount: Int
         get() = signals.count { it.severity == LSPosedSignalSeverity.DANGER }
@@ -239,6 +249,9 @@ data class LSPosedReport(
                 nativeHeapHitCount = 0,
                 nativeHeapScannedRegions = 0,
                 nativeArtClassLoaderAvailable = true,
+                packageManagerObservation = LSPosedPackageManagerObservation(
+                    state = LSPosedPackageManagerState.CLEAN_REJECTED,
+                ),
             )
         }
 

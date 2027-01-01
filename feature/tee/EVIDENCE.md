@@ -6,6 +6,18 @@ The TEE detector asks whether this device's hardware-backed keystore behaves lik
 
 ## Signals
 
+### Attestation purpose exclusivity
+
+- Observable signal: AndroidKeyStore initialization with SIGN alone, ATTEST_KEY alone and both purposes. Separately, the existing EC signing key probe reads the Keystore2 PURPOSE authorizations when metadata is available.
+- Producing subsystem: AndroidKeyStoreKeyPairGeneratorSpi, Keystore2 and KeyMint authorization metadata.
+- Mechanism: require both individual controls before interpreting mixed initialization. The provider test does not generate a key. The metadata observation reuses the existing SIGN and VERIFY alias and reads only the KeyPurpose union member. Cleanup runs even on early returns.
+- References: [KeyProperties](https://developer.android.com/reference/android/security/keystore/KeyProperties#PURPOSE_ATTEST_KEY), frameworks/base keystore/java/android/security/keystore2/AndroidKeyStoreKeyPairGeneratorSpi.java (checkAttestKeyPurpose, Android 12, 13, 16 and SDK 37), [KeyPurpose.aidl](https://android.googlesource.com/platform/hardware/interfaces/+/android-16.0.0_r2/security/keymint/aidl/android/hardware/security/keymint/KeyPurpose.aidl), hardware/interfaces security/keymint/aidl/vts/functional/KeyMintTest.cpp and system/security keystore2/src/security_level.rs.
+- Applicability: API 31 onward. The public provider test runs independently of the hardware tier. The metadata check follows the existing deep-check eligibility.
+- Visibility limits: the provider may reject before any hardware interaction. The KeyMint VTS import tests note version 1 compatibility exceptions. Missing metadata or an undecodable union is inconclusive. The readback concerns the existing ordinary signing key only.
+- Result states: provider rejected, accepted, control failed, unsupported or unavailable. Authorization metadata is consistent, mixed or unavailable.
+- Interpretation: acceptance or mixed metadata is a supplementary warning. Neither success nor rejection authenticates a TEE. No mixed-purpose key is created, and no child certificate is issued.
+- Validation: API 36 emulator software attestation rejected mixed initialization after both controls on two scans. No hardware metadata was available. Unit fixtures distinguish KeyPurpose from other integer union members.
+
 ### Attestation chain and RootOfTrust
 
 - Observable signal: the attestation certificate chain of a freshly generated key and the fields of its attestation extension. The rows are Local chain, Main/StrongBox issuance authorization, Trust root, Chain layout, Certificate validity (when expired or not-yet-valid certificates are observed), Root fingerprint, RKP, RKP manufacturer, CRL, Tier, Challenge, Verified boot, Boot consistency, Versions (OS, vendor and boot patch levels), Device IDs, Key properties, User auth, Application and Module hash.
@@ -140,14 +152,15 @@ For a future implementation, absent fields, malformed encodings, unknown schemas
 
 ### Operation error path
 
-- Observable signal: the answers to updateAad on a signing operation, update with 0x8001 bytes, and update after abort, through keystore2's private binder.
-- Producing subsystem: keystore2 for input length and finalized operations; the vendor KeyMint for updateAad.
-- Mechanism: keystore2 rejects more than 0x8000 bytes and answers calls on finalized operations with INVALID_OPERATION_HANDLE itself; updateAad is forwarded to the vendor unchecked.
-- References: system/security keystore2/src/operation.rs; hardware/interfaces IKeyMintOperation.aidl ("only applies to AEAD modes", no mandated error); system/keymint ta/src/operation.rs (the reference TA rejects it).
-- Applicability: Android 12 and later; the known updateAad vendors are Samsung and Xiaomi on MediaTek.
-- Visibility limits: the private binder path needs hidden API access; setup failures leave the probe incomplete.
-- Result states: native-style errors, keystore2-enforced divergence, updateAad accepted, partially evaluated, did not complete.
-- Interpretation: a keystore2-enforced divergence is a FAIL; updateAad acceptance outside the known vendors is a WARN, because the HAL permits it.
+- Observable signal: signing AAD, a 32,769-byte update, an update after a successful abort, and the order of AAD and plaintext on one AES-GCM encryption operation. The report retains the observed service codes and use of fallback signing parameters.
+- Producing subsystem: AndroidKeyStore creates disposable EC and AES keys. The private IKeystoreOperation Binder interface exposes the combined behavior of keystore2 and the selected default KeyMint or compatibility backend.
+- Mechanism: use separate EC signing operations for each check. Keystore2 limits input to 32 KiB (TOO_MUCH_DATA, 21) and rejects updates on a finalized handle (INVALID_OPERATION_HANDLE, -28). AAD during signing has no specified rejection. On a new AES-128 GCM operation with a generated nonce and 128-bit tag, require successful initial AAD and 36 bytes of plaintext before testing late AAD (INVALID_TAG, -40) and then abort (-28). Keystore2 also discards the operation on INVALID_TAG, so that final abort cannot establish HAL behavior independently.
+- References: Android tags android-12.0.0_r1 and android-17.0.0_r1, system/hardware/interfaces/keystore2/aidl/android/system/keystore2/{IKeystoreOperation,ResponseCode}.aidl, system/security/keystore2/src/{operation,security_level}.rs, frameworks/base/keystore/java/android/security/keystore2/AndroidKeyStoreAuthenticatedAESCipherSpi.java, hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/{IKeyMintOperation,Tag,KeyParameterValue,ErrorCode}.aidl and [KeyMint VTS AesGcmAadOutOfOrder](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/security/keymint/aidl/vts/functional/KeyMintTest.cpp#7291). For signing behavior compare system/keymint/ta/src/operation.rs (Rust TA rejects AAD) with system/keymaster/ng/AndroidKeyMintOperation.cpp and km_openssl/ecdsa_operation.cpp (ECDSA ignores additional parameters) on android-17.0.0_r1.
+- Applicability: Android 12 and later, default AndroidKeyStore route without an explicit StrongBox request. No vendor or bootloader assumptions.
+- Visibility limits: hidden API restrictions, setup errors, missing handles, unsuccessful controls, unrelated service codes, pruning and transport failures leave the affected check inconclusive. EC and GCM are evaluated independently. Skipped or unsupported probes add no finding.
+- Result states: enforced, forbidden call accepted, signing implementation variation, partial, unavailable or skipped.
+- Interpretation: a successful oversized update, update after successful abort, late GCM AAD, or abort after INVALID_TAG produces one supplementary FAIL per operation-path row. Only exact expected codes confirm enforcement. Unknown failures are INFO and missing required checks limit coverage. Signing AAD acceptance and compatibility fallback are INFO with no score or review indicator. These observations alone do not establish modification of a TEE or a bootloader state.
+- Verification: Each run of OperationErrorPathRuntimeTest performed two iterations on an arm64 API 36 Android Emulator (BE2A.250530.026.D1). All iterations accepted signing AAD, returned 21 and -28 for the two EC controls, returned -40 and -28 for GCM, and left no new probe aliases. Physical Pixel behavior remains unverified.
 
 ### Native process-side probes
 
@@ -197,7 +210,8 @@ For a future implementation, absent fields, malformed encodings, unknown schemas
 
 - Observable signal: whether Tencent's SOTER service is reachable and can prepare keys and sessions, and whether its package is visible.
 - Producing subsystem: the vendor SOTER Treble service and PackageManager.
-- Mechanism: a likely SOTER device with a Simplified Chinese locale, no visible service package and no biometrics is an unusual environment.
+- Mechanism: a likely SOTER device with Simplified Chinese as the primary system locale, no visible service package and no biometrics is an unusual environment.
+- Android 13 and later use [LocaleManager.getSystemLocales](https://developer.android.com/reference/android/app/LocaleManager#getSystemLocales()) for the foreground user. App-specific languages [precede the system list](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/services/core/java/com/android/server/wm/LocaleOverlayHelper.java#45) in app resources. Earlier releases use the application configuration, outside the activity language override. A missing locale leaves this condition unconfirmed.
 - References: Discovery only: the SOTER behaviour follows Tencent's client library; package visibility follows frameworks/base PackageManager.java and the TEE module's own queries declaration.
 - Applicability: devices in SoterSupportCatalog.
 - Visibility limits: the query is declared in this module's manifest; BiometricManager needs USE_BIOMETRIC from the host.

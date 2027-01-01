@@ -3,6 +3,8 @@
 The SDK is Duck Detector without its UI: every detector, the native libraries and the helper services, in one AAR. The app is built from the same modules, so both run the same probes and produce the same reports.
 
 Zygisk's [system ptrace I/O probe](../../feature/zygisk/SYSTEM_PTRACE_IO.md) merges its own non-exported SystemPtraceService into the host manifest. Preserve its isolated process and disabled app-zygote setting. It checks init and the host's parent zygote without reading logcat; unavailable coverage stays informational. No additional host permission or card registration is required.
+Native Root adds a non-exported isolated `PageResidencyService` for an experimental cross-process comparison. Preserve the merged `:duck_page_residency` service with app zygote disabled. The check requires no new permission, skips unsupported host observations and treats bind or reply failures as incomplete coverage.
+
 LSPosed's existing Zygote permissions method checks readproc in the shared IsolatedHelperProbeService. Keep that helper isolated with app zygote disabled as declared in its merged manifest. This adds no host permission or service registration; confirmed missing readproc is a warning, while unavailable group data reduces coverage.
 
 The [LSPosed comparison](../../feature/lsposed/EVIDENCE.md#cold-start-io-comparison) and
@@ -119,6 +121,30 @@ The preload runs each detector's app zygote work, such as Native Root's throne-h
 
 Each step of the preload is logged at info level under the `DuckZygotePreload` tag. If the app zygote is killed during the preload, it leaves no crash report, and the last line under that tag names the step it had reached.
 
+### Early startup read I/O (`AppComponentFactory`)
+
+The SDK's manifest does **not** set `android:appComponentFactory`, so it never replaces or conflicts with a host's own factory or AndroidX's `CoreComponentFactory`. To enable Zygisk's pre-`AppComponentFactory` startup read comparison:
+
+- If your application has no custom `AppComponentFactory`, declare `DuckDetectorAppComponentFactory` in your own manifest:
+
+```xml
+<application
+    android:appComponentFactory="com.eltavine.duckdetector.sdk.DuckDetectorAppComponentFactory"
+    tools:replace="android:appComponentFactory">
+```
+
+- If your application already has its own `AppComponentFactory`, keep it in your manifest and call `DuckDetectorAppComponentFactory.captureAtAppComponentFactory()` from its constructor (or delegate component creation through `DuckDetectorAppComponentFactory(hostFactory)`):
+
+```kotlin
+class HostAppComponentFactory : AppComponentFactory() {
+    init {
+        DuckDetectorAppComponentFactory.captureAtAppComponentFactory()
+    }
+}
+```
+
+Without this hook, the pre-factory comparison fails closed as inconclusive (`InfoKind.SUPPORT`) while the isolated-vs-app-zygote startup read comparison continues to run.
+
 ### Early launch capture
 
 The Mount and Virtualization detectors compare their scan with evidence captured before the first Java activity. Make the SDK's launcher your launch activity and name the activity it hands over to:
@@ -163,7 +189,9 @@ The SDK declares `ACCESS_NETWORK_STATE` for Network Risk and `ACCESS_COARSE_LOCA
 
 `DuckDetector.packageVisibility(context)` reports whether this process sees the full package list, a filtered one or an unreadable one, with the number of visible packages, so a host can tell before it reads the package-based results whether filtering bounds them.
 
-The SDK declares three `<queries>` entries, which the manifest merger adds to the host. TEE's entry for `com.tencent.soter.soterserver` lets the SOTER environment check tell a missing service from one that package visibility filtering hides. Location Risk's exact `com.vincenthzr.locationspoofer` entry supplies installation context with unverified identity; it does not establish module activity. Root Managers' `MAIN`/`LAUNCHER` intent is broad: it makes every app with a launcher activity visible to the host, so that a renamed root manager is still listed. A host that does not want that visibility can drop it with `tools:node="remove"` on the same `<intent>`, at the cost of hiding renamed managers from the launcher enumeration. Either way, a host without `QUERY_ALL_PACKAGES` has filtered package visibility, so Root Managers reports an empty result as partially evaluated rather than clean. Root Managers keeps only matched apps and counts, never the identities of the other apps it checked.
+The manifest merger adds the SDK's `<queries>` entries to the host. TEE's entry for `com.tencent.soter.soterserver` lets the SOTER environment check tell a missing service from one that package visibility filtering hides. Location Risk's exact `com.vincenthzr.locationspoofer` entry supplies installation context with unverified identity; it does not establish module activity. Root Managers' `MAIN`/`LAUNCHER` intent is broad: it makes every app with a launcher activity visible to the host, so that a renamed root manager is still listed. A host that does not want that visibility can drop it with `tools:node="remove"` on the same `<intent>`, at the cost of hiding renamed managers from the launcher enumeration. Either way, a host without `QUERY_ALL_PACKAGES` has filtered package visibility, so Root Managers reports an empty result as partially evaluated rather than clean. Root Managers keeps only matched apps and counts, never the identities of the other apps it checked.
+
+Dangerous Apps declares exact queries for `com.tsng.hidemyapplist`, `org.frknkrc44.hma_oss`, `bin.mt.plus.canary` and `bin.mt.termex`. These affect package visibility for the host as a whole. The [Oplus comparison](../../feature/dangerousapps/EVIDENCE.md#oplus-debug-package-records) uses these four names when visibility is limited. A host that removes a declaration may see ordinary filtering as a difference. The probe requests no additional permissions. It reports catalog names and counts separately from installed or hidden packages.
 
 The online revocation refresh also needs the user's consent, which the SDK never asks for itself. Every detector lists the choices it needs in `consents`; TEE declares `TeeRevocationNetworkConsent`; Native Root declares `NativeRootSrcuTimingConsent` for an active local experiment; Location Risk declares `LocationCacheConsent` for cached metadata. Read the current answer from `decisions(context)`, record the user's with `decide(context, granted)`, and scan again. Until the user allows it, TEE checks revocation against the bundled snapshot and says so in its report.
 

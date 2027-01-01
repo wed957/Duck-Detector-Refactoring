@@ -24,6 +24,7 @@ import com.eltavine.duckdetector.capability.helperprocess.data.HelperProbeManage
 import com.eltavine.duckdetector.capability.helperprocess.data.IsolatedHelperProbeManager
 import com.eltavine.duckdetector.capability.helperprocess.data.VirtualizationNativeBridge
 import com.eltavine.duckdetector.capability.helperprocess.data.VirtualizationNativeFinding
+import com.eltavine.duckdetector.capability.helperprocess.data.readPidNamespace
 import com.eltavine.duckdetector.core.detector.DetectorScanner
 import com.eltavine.duckdetector.features.virtualization.data.probes.AsmCounterTrapProbe
 import com.eltavine.duckdetector.features.virtualization.data.probes.AsmRawSyscallTrapProbe
@@ -36,17 +37,22 @@ import com.eltavine.duckdetector.features.virtualization.data.probes.Virtualizat
 import com.eltavine.duckdetector.features.virtualization.data.probes.VirtualizationPropertyProbe
 import com.eltavine.duckdetector.features.virtualization.data.probes.VirtualizationServiceProbe
 import com.eltavine.duckdetector.features.virtualization.domain.VirtualizationReport
+import com.eltavine.duckdetector.features.virtualization.domain.VirtualizationCopyId
 import com.eltavine.duckdetector.features.virtualization.domain.VirtualizationSignal
 import com.eltavine.duckdetector.features.virtualization.domain.VirtualizationSignalGroup
 import com.eltavine.duckdetector.features.virtualization.domain.VirtualizationSignalSeverity
 import com.eltavine.duckdetector.features.virtualization.domain.VirtualizationStage
+import com.eltavine.duckdetector.features.virtualization.domain.message
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 
 data class VirtualizationProcessInfo(
     val filesDir: String = "",
     val cacheDir: String = "",
     val codePath: String = "",
+    val pidNamespace: String = "",
+    val processStatus: String? = null,
 ) {
     companion object {
         fun fromContext(context: Context?): VirtualizationProcessInfo {
@@ -54,6 +60,8 @@ data class VirtualizationProcessInfo(
             return VirtualizationProcessInfo(
                 filesDir = runCatching { appContext.filesDir.absolutePath }.getOrDefault(""),
                 cacheDir = runCatching { appContext.cacheDir.absolutePath }.getOrDefault(""),
+                pidNamespace = readPidNamespace(),
+                processStatus = readPidStatus(),
                 codePath = runCatching { appContext.applicationInfo.sourceDir }.getOrDefault(""),
             )
         }
@@ -101,7 +109,17 @@ class VirtualizationRepository(
     override suspend fun scan(): VirtualizationReport = withContext(Dispatchers.IO) {
         runCatching { scanInternal() }
             .getOrElse { throwable ->
-                VirtualizationReport.failed(throwable.message ?: "Virtualization scan failed.")
+                if (throwable is CancellationException) throw throwable
+                val rawFailure = throwable.message
+                VirtualizationReport.failed(rawFailure ?: "Virtualization scan failed.").let { report ->
+                    if (rawFailure == null) {
+                        report.copy(
+                            failedSummaryCopy = message(VirtualizationCopyId.SUMMARY_FAILED_FALLBACK),
+                        )
+                    } else {
+                        report
+                    }
+                }
             }
     }
 
@@ -135,6 +153,7 @@ class VirtualizationRepository(
             dexPathResult = dexPathResult,
             uidIdentityResult = uidIdentityResult,
         )
+        val namespaces = compareNamespaces(mainProcessInfo, uidIdentityResult, nativeSnapshot, remoteSnapshot)
         val hostSignals = buildHostAppSignals(hostAppResult)
         val honeypotSignals = buildHoneypotSignals(
             nativeTimingTrap = nativeTimingTrap,
@@ -152,7 +171,7 @@ class VirtualizationRepository(
                         uidIdentityResult.signals +
                         nativeSignals +
                         preloadSignals +
-                        consistency.allSignals +
+                        consistency.allSignals + namespaces.signals +
                         hostSignals +
                         honeypotSignals
                 )
@@ -164,10 +183,7 @@ class VirtualizationRepository(
             )
 
         val runtimeSignals = signals.filter { it.group == VirtualizationSignalGroup.RUNTIME }
-        val graphicsSignals = runtimeSignals.filter {
-            it.label.contains("renderer", ignoreCase = true) ||
-                    it.label.contains("graphics", ignoreCase = true)
-        }
+        val graphicsSignals = runtimeSignals.filter { it.isGraphicsRenderer }
         val translationSignals =
             signals.filter { it.group == VirtualizationSignalGroup.TRANSLATION }
 
@@ -222,7 +238,8 @@ class VirtualizationRepository(
                 asmRawSyscallTrap = asmRawSyscallTrap,
                 syscallPackResult = syscallPackResult,
                 serviceResult = serviceResult,
-            ),
+            ) + namespaces.methods,
+            namespaceCoverageLimited = namespaces.limited,
             impacts = buildImpacts(signals, hostAppResult),
         )
     }
@@ -241,6 +258,7 @@ class VirtualizationRepository(
     }
 
     private fun nativeFindingToSignal(finding: VirtualizationNativeFinding): VirtualizationSignal {
+        val copy = nativeFindingCopy(finding)
         return VirtualizationSignal(
             id = "virt_native_${finding.group}_${finding.label}_${finding.value}",
             label = finding.label,
@@ -258,6 +276,10 @@ class VirtualizationRepository(
             },
             detail = finding.detail,
             detailMonospace = finding.detail.shouldUseMonospace(),
+            labelCopy = copy.label,
+            valueCopy = copy.value,
+            detailCopy = copy.detail,
+            isGraphicsRenderer = copy.isGraphicsRenderer,
         )
     }
 

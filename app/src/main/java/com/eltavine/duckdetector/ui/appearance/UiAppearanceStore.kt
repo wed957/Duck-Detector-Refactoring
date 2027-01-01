@@ -18,25 +18,36 @@ package com.eltavine.duckdetector.ui.appearance
 
 import android.content.Context
 import android.os.Build
+import androidx.datastore.core.DataMigration
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.eltavine.duckdetector.core.designsystem.theme.DuckMiuixStyle
+import com.eltavine.duckdetector.core.designsystem.theme.availableDuckStyles
 import com.eltavine.duckdetector.core.designsystem.theme.resolveDuckStyle
+import com.eltavine.duckdetector.startup.legal.AgreementAcceptanceStore
 import io.github.xiaotong6666.uihelper.mode.UiMode
 import java.io.IOException
+import kotlin.random.Random
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-internal data class UiAppearance(val mode: UiMode, val miuixStyle: DuckMiuixStyle)
+internal data class UiAppearance(
+    val mode: UiMode,
+    val miuixStyle: DuckMiuixStyle,
+    val fluentCoolMica: Boolean = false,
+)
 
 private val UiModeKey = stringPreferencesKey("ui_mode")
 private val MiuixStyleKey = stringPreferencesKey("miuix_style")
+private val FluentCoolMicaKey = booleanPreferencesKey("fluent_cool_mica")
 
 private fun Preferences.storedMiuixStyle(): DuckMiuixStyle? =
     DuckMiuixStyle.entries.firstOrNull { it.value == this[MiuixStyleKey] }
@@ -47,7 +58,11 @@ internal fun Preferences.resolveUiAppearance(sdk: Int = Build.VERSION.SDK_INT): 
         UiMode.Miuix.value -> DuckMiuixStyle.Os3
         else -> DuckMiuixStyle.Os4
     }
-    return UiAppearance(resolveDuckStyle(storedMode, sdk), miuixStyle)
+    return UiAppearance(
+        mode = resolveDuckStyle(storedMode, sdk),
+        miuixStyle = miuixStyle,
+        fluentCoolMica = this[FluentCoolMicaKey] ?: false,
+    )
 }
 
 internal fun MutablePreferences.selectUiMode(mode: UiMode) {
@@ -66,9 +81,29 @@ internal fun MutablePreferences.selectMiuixStyle(style: DuckMiuixStyle) {
     if (this[UiModeKey] == UiMode.Miuix.value) this[MiuixStyleKey] = style.value
 }
 
+/** Choose once before the first appearance is emitted. Older installs may still use an unsaved default. */
+internal class InitialUiModeMigration(
+    private val sdk: Int = Build.VERSION.SDK_INT,
+    private val random: Random = Random.Default,
+    private val agreementAccepted: suspend () -> Boolean?,
+) : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[UiModeKey] == null && agreementAccepted() == false
+
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().apply {
+            selectUiMode(availableDuckStyles(sdk).random(random))
+        }.toPreferences()
+
+    override suspend fun cleanUp() = Unit
+}
+
 /** UI-only preference; detector sessions and the headless SDK never observe the selected skin. */
 internal class UiAppearanceStore private constructor(context: Context) {
     private val dataStore = PreferenceDataStoreFactory.create(
+        migrations = listOf(
+            InitialUiModeMigration { AgreementAcceptanceStore.getInstance(context).prefs.first().accepted },
+        ),
         produceFile = { context.preferencesDataStoreFile("duck_ui_appearance") },
     )
 
@@ -84,6 +119,10 @@ internal class UiAppearanceStore private constructor(context: Context) {
 
     suspend fun setMiuixStyle(style: DuckMiuixStyle) {
         dataStore.edit { it.selectMiuixStyle(style) }
+    }
+
+    suspend fun setFluentCoolMica(enabled: Boolean) {
+        dataStore.edit { it[FluentCoolMicaKey] = enabled }
     }
 
     companion object {

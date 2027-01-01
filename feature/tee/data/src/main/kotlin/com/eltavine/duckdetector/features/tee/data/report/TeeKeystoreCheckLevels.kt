@@ -156,9 +156,10 @@ internal fun operationErrorPathLevel(artifacts: TeeScanArtifacts): TeeSignalLeve
     val result = artifacts.operationErrorPath
     return when {
         !result.executed -> TeeSignalLevel.INFO
-        result.keystore2SemanticsDiverged -> TeeSignalLevel.FAIL
-        result.updateAadUnexpectedlyAccepted || result.fallbackCompatParamsUsed -> TeeSignalLevel.WARN
-        result.subChecksIncomplete -> TeeSignalLevel.INFO
+        result.semanticsDiverged -> TeeSignalLevel.FAIL
+        // IKeyMintOperation specifies AAD ordering for AEAD only. Signing has no required AAD error.
+        result.updateAadRejected == false || result.fallbackCompatParamsUsed || result.subChecksIncomplete ->
+            TeeSignalLevel.INFO
         else -> TeeSignalLevel.PASS
     }
 }

@@ -56,6 +56,7 @@ data class ZygiskSignal(
     val detail: String,
     val direct: Boolean,
     val detailMonospace: Boolean = false,
+    val copySemantic: ZygiskSignalSemantic = ZygiskSignalSemantic.Raw,
 )
 
 /** The methods a Zygisk scan reports, in report order; [label] is the key each method is listed under. */
@@ -69,6 +70,8 @@ enum class ZygiskMethod(val label: String) {
     ATEXIT_HANDLERS("Exit-handler table"),
     PTHREAD_KEY_DESTRUCTORS("Thread-key table"),
     SIMD_STACK_RESIDUE("Initial-stack SIMD residue"),
+    STARTUP_READ_DIFF("Startup read I/O self-calibration"),
+    STARTUP_PROCFS_TIMING("Startup procfs metadata timing"),
     PROVIDER_STARTUP_IO("Zygisk startup I/O"),
     PROVIDER_CONFIGURATION("Zygisk provider configuration"),
 }
@@ -78,6 +81,7 @@ data class ZygiskMethodResult(
     val summary: String,
     val outcome: ZygiskMethodOutcome,
     val detail: String,
+    val copySemantic: ZygiskMethodSemantic = ZygiskMethodSemantic.Raw,
 ) {
     val label: String
         get() = method.label
@@ -102,15 +106,19 @@ data class ZygiskReport(
     val simdStack: ZygiskSimdStackObservation = ZygiskSimdStackObservation(),
     val provider: ZygiskProviderObservation = ZygiskProviderObservation(),
     val startupIo: ZygiskStartupIo? = null,
+    val startupReadDiff: ZygiskStartupReadObservation = ZygiskStartupReadObservation(),
+    val referenceKinds: List<ZygiskReferenceKind> = emptyList(),
 ) {
     val strongHitCount: Int
-        get() = nativeStrongHitCount + systemPtrace.analysis.detectedCount + if (fdTrapDetected) 1 else 0
+        get() = nativeStrongHitCount + systemPtrace.analysis.detectedCount +
+            (if (fdTrapDetected) 1 else 0) +
+            (if (startupReadDiff.strongDetected) 1 else 0)
 
     val effectiveHeuristicHitCount: Int
         get() = maxOf(
             heuristicHitCount,
             // Specialization I/O can have the same cause as other runtime residue.
-            if (startupIo?.hasEvidence == true) 1 else 0,
+            if (startupIo?.hasEvidence == true || startupReadDiff.warningDetected) 1 else 0,
             if (simdStack.hasEvidence) 1 else 0,
             (if (atexitTable.hasEvidence) 1 else 0) + (if (pthreadKeyTable.hasEvidence) 1 else 0),
         )
@@ -136,6 +144,7 @@ data class ZygiskReport(
                     simdStack.state != ZygiskSimdStackState.COLLECTED ||
                     atexitTable.state != ZygiskAtexitState.COLLECTED ||
                     pthreadKeyTable.state != ZygiskPthreadKeyState.COLLECTED ||
+                    startupReadDiff.reducedCoverage ||
                     (systemPtrace.requested && systemPtrace.analysis.reducedCoverage))
 
     val fullyClean: Boolean
@@ -149,6 +158,7 @@ data class ZygiskReport(
                 tracerPid >= 0 &&
                 atexitTable.state == ZygiskAtexitState.COLLECTED &&
                 pthreadKeyTable.state == ZygiskPthreadKeyState.COLLECTED &&
+                !startupReadDiff.reducedCoverage &&
                 (!systemPtrace.requested || !systemPtrace.analysis.reducedCoverage)
 
     companion object {

@@ -58,6 +58,12 @@ data class NativeRootFinding(
     val group: NativeRootGroup,
     val severity: NativeRootFindingSeverity,
     val detailMonospace: Boolean = false,
+    val copy: NativeRootFindingCopy? = null,
+    val coverage: NativeRootFindingCoverage = NativeRootFindingCoverage.NONE,
+    val legacyPtyOutcome: NativeRootLegacyPtyOutcome = NativeRootLegacyPtyOutcome.NONE,
+    val permissionBoundaryOutcome: NativeRootPermissionBoundaryOutcome =
+        NativeRootPermissionBoundaryOutcome.NONE,
+    val kind: NativeRootFindingKind = NativeRootFindingKind.RAW,
 )
 
 /** The methods a Native Root scan reports; [label] is the key each method is listed under. */
@@ -81,6 +87,10 @@ enum class NativeRootMethod(val label: String) {
     NATIVE_LIBRARY("nativeLibrary"),
     SIGNAL_SUMMARY("signalSummary"),
     KSU_WRAPPER_REFERENCE_LEAK("ksuWrapperReferenceLeak"),
+    SELF_UIDS("Process credentials"),
+    PRIVILEGED_IDENTITY("Privileged package identity"),
+    SOCK_DIAG("Netlink diagnostic socket"),
+    PAGE_PAIR("Isolated page residency (experimental)"),
 }
 
 data class NativeRootMethodResult(
@@ -88,6 +98,7 @@ data class NativeRootMethodResult(
     val summary: String,
     val outcome: NativeRootMethodOutcome,
     val detail: String,
+    val copy: NativeRootMethodCopy? = null,
 ) {
     val label: String
         get() = method.label

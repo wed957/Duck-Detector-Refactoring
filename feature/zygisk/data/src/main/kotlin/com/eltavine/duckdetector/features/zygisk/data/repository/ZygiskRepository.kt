@@ -30,15 +30,24 @@ import com.eltavine.duckdetector.features.zygisk.data.native.ZygiskNativeBridge
 import com.eltavine.duckdetector.features.zygisk.data.native.ZygiskNativeSnapshot
 import com.eltavine.duckdetector.features.zygisk.data.native.ZygiskNativeTrace
 import com.eltavine.duckdetector.features.zygisk.data.ptraceio.SystemPtraceProbe
+import com.eltavine.duckdetector.features.zygisk.data.startup.ZygiskStartupReadProbe
 import com.eltavine.duckdetector.features.zygisk.data.startup.collectStartupIo
+import com.eltavine.duckdetector.features.zygisk.data.startup.methodResult
+import com.eltavine.duckdetector.features.zygisk.data.startup.procfsMethod
+import com.eltavine.duckdetector.features.zygisk.data.startup.signalOrNull
 import com.eltavine.duckdetector.features.zygisk.domain.SystemPtraceObservation
 import com.eltavine.duckdetector.features.zygisk.domain.ZygiskStartupIo
+import com.eltavine.duckdetector.features.zygisk.domain.ZygiskStartupReadObservation
 import com.eltavine.duckdetector.features.zygisk.domain.ZygiskProviderObservation
 import com.eltavine.duckdetector.features.zygisk.domain.ZygiskReport
 import com.eltavine.duckdetector.features.zygisk.domain.ZygiskSignal
 import com.eltavine.duckdetector.features.zygisk.domain.ZygiskSignalGroup
 import com.eltavine.duckdetector.features.zygisk.domain.ZygiskSignalSeverity
 import com.eltavine.duckdetector.features.zygisk.domain.ZygiskStage
+import com.eltavine.duckdetector.features.zygisk.domain.ZygiskFdTrapSignalMethod
+import com.eltavine.duckdetector.features.zygisk.domain.ZygiskFdTrapDetailKind
+import com.eltavine.duckdetector.features.zygisk.domain.ZygiskReferenceKind
+import com.eltavine.duckdetector.features.zygisk.domain.ZygiskSignalSemantic
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +62,7 @@ class ZygiskRepository(
 
     private val appContext = context.applicationContext
     private val policyCarrier = SelinuxContextValidityCarrierManager(appContext)
+    private val startupReadProbe = ZygiskStartupReadProbe(appContext)
 
     override suspend fun scan(): ZygiskReport = withContext(Dispatchers.IO) {
         runCatching {
@@ -61,6 +71,7 @@ class ZygiskRepository(
                 ZygiskFdTrapDetectionResult.fromResultCode(
                     resultCode = ZygiskFdTrapNativeBridge.RESULT_SKIPPED,
                     detail = "FD trap was skipped because the app process is running under a debugger or Android Studio startup agent, which distorts specialization behavior and has been unstable on this device.",
+                    detailKind = ZygiskFdTrapDetailKind.SKIPPED_DEBUGGER,
                 )
             } else {
                 withContext(Dispatchers.IO) { fdTrapManager.detect(appContext) }
@@ -70,6 +81,7 @@ class ZygiskRepository(
                 snapshot = snapshot,
                 systemPtrace = systemPtraceProbe.collect(),
                 startupIo = collectStartupIo(appContext),
+                startupReadDiff = startupReadProbe.collect(),
                 provider = providerObservation(snapshot.zygiskBridge) {
                     policyCarrier.collectSnapshot(ScanEpoch.current(SystemClock::elapsedRealtimeNanos))
                 },
@@ -86,9 +98,11 @@ class ZygiskRepository(
         systemPtrace: SystemPtraceObservation,
         provider: ZygiskProviderObservation,
         startupIo: ZygiskStartupIo,
+        startupReadDiff: ZygiskStartupReadObservation,
     ): ZygiskReport {
         val startupMethod = startupIo.method(provider)
-        val signals = buildSignals(fdTrap, snapshot) + listOfNotNull(startupMethod.startupSignal())
+        val signals = buildSignals(fdTrap, snapshot) +
+            listOfNotNull(startupReadDiff.signalOrNull(), startupMethod.startupSignal())
         return ZygiskReport(
             stage = ZygiskStage.READY,
             fdTrapAvailable = fdTrap.available,
@@ -100,6 +114,7 @@ class ZygiskRepository(
             systemPtrace = systemPtrace,
             provider = provider,
             startupIo = startupIo,
+            startupReadDiff = startupReadDiff,
             heapAvailable = snapshot.heapAvailable,
             nativeStrongHitCount = snapshot.strongHitCount,
             heuristicHitCount = snapshot.heuristicHitCount,
@@ -110,8 +125,10 @@ class ZygiskRepository(
                     .thenBy { groupPriority(it.group) }
                     .thenBy { it.label },
             ),
-            methods = buildZygiskMethods(fdTrap, snapshot) + startupMethod + provider.method(),
+            methods = buildZygiskMethods(fdTrap, snapshot) + startupReadDiff.methodResult() +
+                startupReadDiff.procfsMethod() + startupMethod + provider.method(),
             references = ZygiskReport.defaultReferences(),
+            referenceKinds = ZygiskReferenceKind.entries,
         )
     }
 
@@ -130,6 +147,11 @@ class ZygiskRepository(
                 detail = fdTrap.detail,
                 direct = true,
                 detailMonospace = fdTrap.detail.shouldUseMonospace(),
+                copySemantic = ZygiskSignalSemantic.FdTrap(
+                    method = fdTrap.signalMethod(),
+                    detailKind = fdTrap.detailKind,
+                    detailParameter = fdTrap.detailParameter,
+                ),
             )
         }
         rows += snapshot.traces.mapIndexed { index, trace ->
@@ -142,6 +164,7 @@ class ZygiskRepository(
                 detail = trace.detail,
                 direct = trace.isDirectRuntimeSignal(),
                 detailMonospace = trace.detail.shouldUseMonospace(),
+                copySemantic = ZygiskSignalSemantic.NativeTrace(trace.kind),
             )
         }
         if (snapshot.simdStack.hasEvidence) {
@@ -155,6 +178,7 @@ class ZygiskRepository(
                     "Failed JNI signature trials can leave this residue; legitimate native code " +
                     "can also produce it. This does not establish root or identify a framework.",
                 direct = false,
+                copySemantic = ZygiskSignalSemantic.SimdResidue,
             )
         }
         return rows
@@ -184,6 +208,13 @@ class ZygiskRepository(
             "DANGER" -> "Danger"
             else -> "Review"
         }
+    }
+
+    private fun ZygiskFdTrapDetectionResult.signalMethod(): ZygiskFdTrapSignalMethod = when (methodName) {
+        "EBADF" -> ZygiskFdTrapSignalMethod.EBADF
+        "Corruption" -> ZygiskFdTrapSignalMethod.CORRUPTION
+        "Procfs anomaly" -> ZygiskFdTrapSignalMethod.PROCFS_ANOMALY
+        else -> ZygiskFdTrapSignalMethod.EBADF
     }
 
     private fun ZygiskNativeTrace.isDirectRuntimeSignal(): Boolean {

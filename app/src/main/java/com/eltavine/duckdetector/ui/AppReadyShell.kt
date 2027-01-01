@@ -20,22 +20,7 @@ package com.eltavine.duckdetector.ui
 import io.github.xiaotong6666.uihelper.chrome.AdaptiveNavigationShell
 import io.github.xiaotong6666.uihelper.glasmio.AdaptiveBackdropHost
 import android.widget.Toast
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -47,18 +32,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eltavine.duckdetector.BuildConfig
 import com.eltavine.duckdetector.R
@@ -75,6 +52,7 @@ import com.eltavine.duckdetector.core.navigation.DuckRoute
 import com.eltavine.duckdetector.core.navigation.rememberDuckRoutes
 import com.eltavine.duckdetector.core.ui.copyPlainTextToClipboard
 import com.eltavine.duckdetector.core.ui.openExternalUri
+import com.eltavine.duckdetector.core.ui.copy.LocalCopyResolver
 import com.eltavine.duckdetector.features.dashboard.presentation.model.DashboardUiState
 import com.eltavine.duckdetector.features.dashboard.presentation.model.buildDashboardFindings
 import com.eltavine.duckdetector.features.dashboard.presentation.model.buildDashboardOverview
@@ -82,6 +60,7 @@ import com.eltavine.duckdetector.features.dashboard.presentation.model.dashboard
 import com.eltavine.duckdetector.features.dashboard.presentation.model.enforceVerdictConsistency
 import com.eltavine.duckdetector.features.dashboard.ui.DashboardScreen
 import com.eltavine.duckdetector.features.settings.presentation.model.SettingsUiState
+import com.eltavine.duckdetector.features.settings.presentation.model.AppLanguage
 import com.eltavine.duckdetector.features.settings.ui.ConsentToggle
 import com.eltavine.duckdetector.features.settings.ui.SettingsScreen
 import com.eltavine.duckdetector.features.settings.ui.licenses.OpenSourceLicensesScreen
@@ -113,10 +92,15 @@ internal fun AppReadyShell(
     destination: AppDestination,
     onSelectDestination: (AppDestination) -> Unit,
     onUiModeChange: (UiMode) -> Unit,
-    miuixStyle: DuckMiuixStyle,
-    onMiuixStyleChange: (DuckMiuixStyle) -> Unit,
+    miuixStyle: DuckMiuixStyle, onMiuixStyleChange: (DuckMiuixStyle) -> Unit,
+    appLanguage: AppLanguage, onAppLanguageChange: (AppLanguage) -> Unit,
     consentDecisions: Map<ConsentId, ConsentDecision>,
     notificationPermissionState: com.eltavine.duckdetector.notifications.ScanNotificationPermissionState,
+    automaticUpdateChecksEnabled: Boolean,
+    onAutomaticUpdateChecksChange: (Boolean) -> Unit,
+    onFailStopChange: (Boolean) -> Unit,
+    failStopDialog: @Composable () -> Unit,
+    failStopDialogActive: Boolean,
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -133,17 +117,18 @@ internal fun AppReadyShell(
     val fallbackOpenedOnlyMessage = stringResource(R.string.update_install_fallback_opened_only)
     val fallbackCopiedConfirmation = stringResource(R.string.update_install_link_copied)
     val scope = rememberCoroutineScope()
-    val notifier = remember(appContext) { ScanProgressNotifier(appContext) }
+    // The overview summary embeds detector titles, so notifications use the composed app catalog.
+    val copyResolver = LocalCopyResolver.current
+    val notifier = remember(context, copyResolver) { ScanProgressNotifier(context, copyResolver) }
     val updateFactory = remember(context) { updateViewModelFactory(context) }
     val updateViewModel: UpdateViewModel = viewModel(factory = updateFactory)
     val accelerationStore = remember(appContext) { GitHubAccelerationStore.getInstance(appContext) }
     val gitHubAcceleration by accelerationStore.acceleration.collectAsStateWithLifecycle(initialValue = null)
     var accelerationOfferDismissed by rememberSaveable { mutableStateOf(false) }
     val appLocale = LocalConfiguration.current.locales[0]
-    val offerGitHubAcceleration = !accelerationOfferDismissed &&
+    val offerGitHubAcceleration = automaticUpdateChecksEnabled && !accelerationOfferDismissed &&
         gitHubAcceleration?.let { shouldOfferGitHubAcceleration(it, appLocale) } == true
-    // Every detector session starts scanning when it is created, so the catalog order is the order
-    // in which detector scans begin.
+    // Session creation starts scans in catalog order.
     val initialScan = remember { ScanEpoch.begin(SystemClock.elapsedRealtimeNanos()) }
     val audit = remember { CardIntegrityAudit() }
     val detectorSessions = DetectorFeatures.all.map { feature ->
@@ -165,11 +150,13 @@ internal fun AppReadyShell(
     val updateDialogPayload = rememberRetainedDialogPayload(visibleUpdate)
     SideEffect { nightlyHasGlassSlot = miuixGlass && updateDialogPayload.value != null }
 
-    val automaticUpdateCheckReady = gitHubAcceleration != null &&
+    val automaticUpdateCheckReady = automaticUpdateChecksEnabled && gitHubAcceleration != null &&
         !offerGitHubAcceleration && !accelerationDialogState.isPresented
-    LaunchedEffect(updateViewModel, automaticUpdateCheckReady) {
+    LaunchedEffect(updateViewModel, automaticUpdateChecksEnabled, automaticUpdateCheckReady) {
         if (automaticUpdateCheckReady) {
             updateViewModel.checkAutomatically()
+        } else if (!automaticUpdateChecksEnabled) {
+            updateViewModel.cancelAutomaticCheck()
         }
     }
     UpdateDownloadFailureToast(updateUiState)
@@ -207,15 +194,23 @@ internal fun AppReadyShell(
             }
         }
     }
-    val settingsState = remember(updateUiState.status, gitHubAcceleration, failStopEnabled) {
+    val settingsState = remember(
+        updateUiState.status,
+        automaticUpdateChecksEnabled,
+        gitHubAcceleration,
+        failStopEnabled,
+        appLanguage,
+    ) {
         SettingsUiState(
             versionName = BuildConfig.VERSION_NAME,
             versionCode = BuildConfig.VERSION_CODE,
             buildTimeUtc = BuildConfig.BUILD_TIME_UTC,
             buildHash = BuildConfig.BUILD_HASH,
             updateStatus = updateUiState.status.toSettingsUpdateStatus(),
+            automaticUpdateChecksEnabled = automaticUpdateChecksEnabled,
             gitHubAccelerationEnabled = gitHubAcceleration == GitHubAcceleration.ENABLED,
             failStopEnabled = failStopEnabled,
+            appLanguage = appLanguage,
         )
     }
     val onDecideDetectorConsent = rememberConsentDecisionHandler { id ->
@@ -290,14 +285,15 @@ internal fun AppReadyShell(
                         else -> SettingsScreen(
                             uiState = settingsState,
                             consentToggles = consentToggles,
-                            onUiModeChange = onUiModeChange,
+                            onUiModeChange = onUiModeChange, onAppLanguageChange = onAppLanguageChange,
                             miuixStyle = miuixStyle,
                             onMiuixStyleChange = onMiuixStyleChange,
                             onCheckForUpdates = updateViewModel::onSettingsUpdateAction,
+                            onAutomaticUpdateChecksChange = onAutomaticUpdateChecksChange,
                             onGitHubAccelerationChange = { enabled ->
                                 scope.launch { accelerationStore.setEnabled(enabled) }
                             },
-                            onFailStopChange = failStopPreference::setEnabled,
+                            onFailStopChange = onFailStopChange,
                             onOpenLicenses = openLicenses,
                             scaffoldPadding = padding,
                             pageModifier = pageModifier,
@@ -380,6 +376,7 @@ internal fun AppReadyShell(
             onDecline = { scope.launch { accelerationStore.setEnabled(false) } },
             onDismiss = { accelerationOfferDismissed = true },
         )
+        failStopDialog()
     }
 
     AdaptiveBackdropHost(
@@ -387,7 +384,7 @@ internal fun AppReadyShell(
         navigationSourceActive = navigator.current() == DuckRoute.Main,
     ) {
         AdaptiveSceneDialogHost(
-            active = accelerationHasGlassSlot || updateDialogPayload.value != null,
+            active = failStopDialogActive || accelerationHasGlassSlot || updateDialogPayload.value != null,
             content = scene,
             dialogs = dialogs,
         )

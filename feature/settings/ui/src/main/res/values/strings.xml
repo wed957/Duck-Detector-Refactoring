@@ -30,6 +30,11 @@ limitations under the License.
     <string name="author_view_details">View details</string>
     <string name="author_view_github">View on GitHub</string>
     <string name="author_details_close">Close</string>
+    <string name="author_contribution_ui">UI</string>
+    <string name="author_contribution_cpp">C++</string>
+    <string name="author_contribution_asm">ASM</string>
+    <string name="author_contribution_kotlin">Kotlin</string>
+    <string name="author_contribution_security">Security</string>
     <string name="about_clipboard_build_hash_line">Build Hash: %1$s</string>
     <string name="about_clipboard_build_time_line">Build Time (UTC): %1$s UTC</string>
     <string name="about_clipboard_label">Duck Detector build info</string>
@@ -43,7 +48,7 @@ limitations under the License.
     <string name="about_label_privacy">Privacy / Data Use</string>
     <string name="about_label_version">Version</string>
     <string name="about_label_website">Website</string>
-    <string name="about_privacy_summary">Checks run locally on-device and findings are not uploaded. The app contacts GitHub once per cold start for Nightly update metadata, through gh-proxy.com while GitHub acceleration is on. Online CRL refresh remains optional.</string>
+    <string name="about_privacy_summary">Checks run locally on-device and findings are not uploaded. Update checks fetch Nightly metadata from GitHub on request or, if enabled, at startup, through gh-proxy.com while GitHub acceleration is on. Online CRL refresh remains optional.</string>
     <string name="about_subtitle">Project links and build metadata.</string>
     <string name="about_title">About</string>
     <string name="about_value_build_time">%1$s UTC</string>
@@ -96,14 +101,34 @@ limitations under the License.
     <string name="settings_ui_style_miuix_value" translatable="false">%1$s · %2$s</string>
     <string name="settings_ui_style_title">UI style</string>
     <string name="settings_ui_style_description">Choose the look of Duck Detector</string>
+    <string name="settings_fluent_cool_mica_title">Fluent cool Mica</string>
+    <string name="settings_fluent_cool_mica_summary">Apply a subtle cool-blue Mica tint to Fluent surfaces</string>
     <string name="settings_style_miuix">MIUIX</string>
     <string name="settings_style_material">Material</string>
+    <string name="settings_style_glasmio">Glasmio</string>
+    <string name="settings_style_fluent">Fluent</string>
     <string name="settings_title">Settings</string>
     <string name="update_settings_label">Check for updates</string>
     <string name="update_status_available">A newer Nightly build is available, tap for details</string>
     <string name="update_status_checking">Checking GitHub…</string>
     <string name="update_status_current">You have the latest Nightly build</string>
     <string name="update_status_failed">Could not check GitHub, tap to retry</string>
-    <string name="update_status_idle">Checks Main Nightly on GitHub after a cold start, tap to check now</string>
+    <string name="automatic_update_checks_title">Automatically check for updates</string>
+    <string name="automatic_update_checks_summary">Check GitHub for Nightly updates on startup, or only when you ask in Settings. Downloads always require confirmation.</string>
+    <string name="update_status_idle">Tap to check for Main Nightly updates on GitHub</string>
     <string name="settings_manage_permissions">Manage app permissions</string>
+    <string name="settings_section_language">Language</string>
+    <string name="settings_language_title">App language</string>
+    <string name="settings_language_description">Choose the language used by Duck Detector.</string>
+    <string name="settings_language_system">Follow system</string>
+    <string name="settings_language_english" translatable="false">English</string>
+    <string name="settings_language_simplified_chinese" translatable="false">简体中文</string>
+    <string name="settings_language_traditional_chinese" translatable="false">繁體中文</string>
+    <string name="settings_language_japanese" translatable="false">日本語</string>
+    <string name="settings_language_korean" translatable="false">한국어</string>
+    <string name="settings_language_arabic" translatable="false">العربية</string>
+    <string name="settings_language_thai" translatable="false">ไทย</string>
+    <string name="settings_language_vietnamese" translatable="false">Tiếng Việt</string>
+    <string name="settings_language_ukrainian" translatable="false">Українська</string>
+    <string name="settings_language_portuguese_brazil" translatable="false">Português (Brasil)</string>
 </resources>

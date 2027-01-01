@@ -5,6 +5,7 @@ duckdetector_native_unit(duckdetector_memory
     detectors/external_elf_integrity_detector.cpp
     detectors/external_process_crc.cpp
     detectors/function_hook_detector.cpp
+    detectors/jni_table_observation.cpp
     detectors/inline_jump_detector.cpp
     detectors/relro_stash_detector.cpp
     detectors/maps_anomaly_detector.cpp
@@ -17,6 +18,7 @@ duckdetector_native_unit(duckdetector_memory
     detectors/debug_link_map_detector.cpp
     detectors/hwdebug_observation.cpp
     detectors/runtime_antidebug_monitor.cpp
+    detectors/runtime_antidebug_report.cpp
     detectors/runtime_tracer_sample.cpp
     detectors/legacy_allocator_observation.cpp
     detectors/legacy_vm_options_observation.cpp

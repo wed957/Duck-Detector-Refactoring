@@ -17,9 +17,13 @@
 
 package com.eltavine.duckdetector.features.tee.data.report
 
+import com.eltavine.duckdetector.features.tee.data.verification.keystore.GcmAadOrder
 import com.eltavine.duckdetector.features.tee.data.verification.keystore.OperationErrorPathResult
 import com.eltavine.duckdetector.features.tee.domain.TeeSignalLevel
+import com.eltavine.duckdetector.features.tee.domain.toPackedDomainVerdict
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TeeReportReducerOperationPathTest {
@@ -28,16 +32,15 @@ class TeeReportReducerOperationPathTest {
 
     private fun completed(
         updateAadRejected: Boolean? = true,
-        updateAadAcceptanceExpected: Boolean = false,
         oversizedUpdateRejected: Boolean? = true,
         abortInvalidatedHandle: Boolean? = true,
     ) = OperationErrorPathResult(
         executed = true,
         createOperationSucceeded = true,
         updateAadRejected = updateAadRejected,
-        updateAadAcceptanceExpected = updateAadAcceptanceExpected,
         oversizedUpdateRejected = oversizedUpdateRejected,
         abortInvalidatedHandle = abortInvalidatedHandle,
+        gcmAadOrder = GcmAadOrder.ENFORCED,
         detail = "probe",
     )
 
@@ -55,17 +58,27 @@ class TeeReportReducerOperationPathTest {
     }
 
     @Test
-    fun `updateAad accepted outside known vendors is a review, not a fail`() {
-        assertRow(completed(updateAadRejected = false), TeeSignalLevel.WARN, indicators = 1)
+    fun `accepting signing AAD never changes the score or review status`() {
+        val accepted = completed(updateAadRejected = false)
+        assertRow(accepted, TeeSignalLevel.INFO, indicators = 0)
+        val baseline = reducer.reduce(baseArtifacts(operationErrorPath = completed()))
+        val report = reducer.reduce(baseArtifacts(operationErrorPath = accepted))
+        assertEquals(baseline.tamperScore, report.tamperScore)
+        assertEquals(baseline.supplementaryReviewLevel, report.supplementaryReviewLevel)
+        assertEquals(baseline.supplementaryIndicatorCount, report.supplementaryIndicatorCount)
+        assertEquals(baseline.headline, report.headline)
+        assertEquals(baseline.summary, report.summary)
+        assertEquals(baseline.collapsedSummary, report.collapsedSummary)
+        assertEquals(baseline.verdict, report.verdict)
+        assertEquals(baseline.toPackedDomainVerdict(), report.toPackedDomainVerdict())
+        assertEquals(baseline.keystoreCoverageLimited, report.keystoreCoverageLimited)
+        assertTrue(report.exportText.contains("Operation path: Signing operation accepted AAD"))
     }
 
     @Test
-    fun `updateAad accepted on a known vendor is expected`() {
-        assertRow(
-            completed(updateAadRejected = false, updateAadAcceptanceExpected = true),
-            TeeSignalLevel.PASS,
-            indicators = 0,
-        )
+    fun `complete checks pass and compatibility fallback is informational`() {
+        assertRow(completed(), TeeSignalLevel.PASS, indicators = 0)
+        assertRow(completed().copy(fallbackCompatParamsUsed = true), TeeSignalLevel.INFO, indicators = 0)
     }
 
     @Test
@@ -80,6 +93,75 @@ class TeeReportReducerOperationPathTest {
         val row = reducer.reduce(baseArtifacts(operationErrorPath = result))
             .sections.flatMap { it.items }.single { it.title == ROW_TITLE }
         assertEquals("Did not complete • IKeystoreSecurityLevel binder was unavailable.", row.body)
+    }
+
+    @Test
+    fun `GCM violations take precedence over partial signing evidence and score only once`() {
+        val baseline = reducer.reduce(baseArtifacts(operationErrorPath = completed()))
+        for (violation in listOf(GcmAadOrder.LATE_AAD_ACCEPTED, GcmAadOrder.ABORT_ACCEPTED_AFTER_INVALID_TAG)) {
+            val result = completed(updateAadRejected = null, abortInvalidatedHandle = null)
+                .copy(gcmAadOrder = violation)
+            assertRow(result, TeeSignalLevel.FAIL, indicators = 1)
+            val report = reducer.reduce(baseArtifacts(operationErrorPath = result))
+            assertEquals(baseline.tamperScore + 10, report.tamperScore)
+            assertEquals(TeeSignalLevel.FAIL, report.supplementaryReviewLevel)
+            val expected = if (violation == GcmAadOrder.LATE_AAD_ACCEPTED) {
+                "AES-GCM accepted AAD after data"
+            } else {
+                "AES-GCM abort succeeded after INVALID_TAG"
+            }
+            assertTrue(report.exportText.contains("Operation path: $expected"))
+            assertTrue(report.keystoreCoverageLimited)
+            assertRow(result.copy(oversizedUpdateRejected = false), TeeSignalLevel.FAIL, indicators = 1)
+        }
+    }
+
+    @Test
+    fun `unavailable GCM does not hide EC failures or raise a warning`() {
+        val partial = completed().copy(gcmAadOrder = GcmAadOrder.INCONCLUSIVE)
+        assertRow(partial, TeeSignalLevel.INFO, indicators = 0)
+        assertRow(partial.copy(oversizedUpdateRejected = false), TeeSignalLevel.FAIL, indicators = 1)
+        assertRow(partial.copy(abortInvalidatedHandle = false), TeeSignalLevel.FAIL, indicators = 1)
+    }
+
+    @Test
+    fun `only missing required observations reduce coverage without raising the score`() {
+        val baseline = reducer.reduce(baseArtifacts(operationErrorPath = completed()))
+        for (result in listOf(
+            completed(oversizedUpdateRejected = null),
+            completed(abortInvalidatedHandle = null),
+            completed().copy(gcmAadOrder = GcmAadOrder.INCONCLUSIVE),
+            OperationErrorPathResult.notCompleted("denied"),
+        )) {
+            val report = reducer.reduce(baseArtifacts(operationErrorPath = result))
+            assertRow(result, TeeSignalLevel.INFO, indicators = 0)
+            assertTrue(report.keystoreCoverageLimited)
+            assertEquals(baseline.tamperScore, report.tamperScore)
+            assertEquals(baseline.supplementaryIndicatorCount, report.supplementaryIndicatorCount)
+        }
+        assertFalse(completed(updateAadRejected = null).coverageLimited)
+        assertFalse(completed(updateAadRejected = false).coverageLimited)
+        assertFalse(OperationErrorPathResult(executed = false, detail = "unsupported").coverageLimited)
+    }
+
+    @Test
+    fun `signing AAD and fallback never mask a failure or add a second finding`() {
+        val baseline = reducer.reduce(baseArtifacts(operationErrorPath = completed()))
+        val cases = listOf(
+            completed(oversizedUpdateRejected = false),
+            completed(abortInvalidatedHandle = false),
+            completed().copy(gcmAadOrder = GcmAadOrder.LATE_AAD_ACCEPTED),
+            completed().copy(gcmAadOrder = GcmAadOrder.ABORT_ACCEPTED_AFTER_INVALID_TAG),
+            completed(oversizedUpdateRejected = false, abortInvalidatedHandle = false)
+                .copy(gcmAadOrder = GcmAadOrder.LATE_AAD_ACCEPTED),
+        )
+        for (case in cases) {
+            val result = case.copy(updateAadRejected = false, fallbackCompatParamsUsed = true)
+            assertRow(result, TeeSignalLevel.FAIL, indicators = 1)
+            val report = reducer.reduce(baseArtifacts(operationErrorPath = result))
+            assertEquals(baseline.tamperScore + 10, report.tamperScore)
+            assertEquals(baseline.supplementaryIndicatorCount + 1, report.supplementaryIndicatorCount)
+        }
     }
 
     private companion object {

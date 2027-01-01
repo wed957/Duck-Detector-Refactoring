@@ -17,7 +17,6 @@
 
 package com.eltavine.duckdetector.features.settings.ui
 
-import com.eltavine.duckdetector.core.designsystem.theme.duckStyleLabel
 import com.eltavine.duckdetector.core.designsystem.theme.availableDuckStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +33,10 @@ import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.runtime.Composable
+import com.eltavine.duckdetector.core.designsystem.theme.LocalFluentCoolMicaState
 import io.github.xiaotong6666.uihelper.adaptive.UiContentSpacing
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,12 +44,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.eltavine.duckdetector.core.designsystem.theme.DuckMiuixStyle
 import com.eltavine.duckdetector.core.designsystem.theme.DuckTheme
+import com.eltavine.duckdetector.features.settings.presentation.model.AppLanguage
 import com.eltavine.duckdetector.features.settings.presentation.model.SettingsUiState
 import com.eltavine.duckdetector.features.settings.ui.components.AboutSection
 import com.eltavine.duckdetector.features.settings.ui.components.ConsentPermissionButton
 import com.eltavine.duckdetector.features.settings.ui.components.ContributorNameWordmark
 import com.eltavine.duckdetector.features.settings.ui.components.ContributorsSection
 import com.eltavine.duckdetector.features.settings.ui.components.ImportantSection
+import com.eltavine.duckdetector.features.settings.ui.components.LanguageSettingItem
 import com.eltavine.duckdetector.features.settings.ui.components.SettingsGroup
 import com.eltavine.duckdetector.features.settings.ui.components.SettingsSection
 import com.eltavine.duckdetector.features.settings.ui.components.SettingsSwitchItem
@@ -64,11 +68,13 @@ fun SettingsScreen(
     uiState: SettingsUiState,
     consentToggles: List<ConsentToggle>,
     onCheckForUpdates: () -> Unit,
+    onAutomaticUpdateChecksChange: (Boolean) -> Unit,
     onGitHubAccelerationChange: (Boolean) -> Unit,
     onFailStopChange: (Boolean) -> Unit,
     onUiModeChange: (UiMode) -> Unit,
     miuixStyle: DuckMiuixStyle,
     onMiuixStyleChange: (DuckMiuixStyle) -> Unit,
+    onAppLanguageChange: (AppLanguage) -> Unit,
     onOpenLicenses: () -> Unit,
     modifier: Modifier = Modifier,
     scaffoldPadding: PaddingValues,
@@ -81,6 +87,8 @@ fun SettingsScreen(
         onFailStopChange = onFailStopChange,
         gitHubAccelerationEnabled = uiState.gitHubAccelerationEnabled,
         onGitHubAccelerationChange = onGitHubAccelerationChange,
+        automaticUpdateChecksEnabled = uiState.automaticUpdateChecksEnabled,
+        onAutomaticUpdateChecksChange = onAutomaticUpdateChecksChange,
     )
     AdaptiveContent(
         miuix = {
@@ -91,6 +99,7 @@ fun SettingsScreen(
                 onCheckForUpdates = onCheckForUpdates,
                 onUiModeChange = onUiModeChange,
                 onMiuixStyleChange = onMiuixStyleChange,
+                onAppLanguageChange = onAppLanguageChange,
                 onOpenLicenses = onOpenLicenses,
                 scaffoldPadding = scaffoldPadding,
                 pageModifier = pageModifier,
@@ -103,6 +112,7 @@ fun SettingsScreen(
                 controlRows = controlRows,
                 onCheckForUpdates = onCheckForUpdates,
                 onUiModeChange = onUiModeChange,
+                onAppLanguageChange = onAppLanguageChange,
                 onOpenLicenses = onOpenLicenses,
                 modifier = modifier,
                 scaffoldPadding = scaffoldPadding,
@@ -118,6 +128,7 @@ private fun SettingsPage(
     controlRows: SettingsControlRows,
     onCheckForUpdates: () -> Unit,
     onUiModeChange: (UiMode) -> Unit,
+    onAppLanguageChange: (AppLanguage) -> Unit,
     onOpenLicenses: () -> Unit,
     modifier: Modifier = Modifier,
     scaffoldPadding: PaddingValues,
@@ -127,13 +138,53 @@ private fun SettingsPage(
     val appearance: @Composable () -> Unit = {
         SettingsSection(title = stringResource(R.string.settings_section_appearance)) {
             val styles = availableDuckStyles()
+            if (uiMode == UiMode.Fluent) {
+                val coolMicaState = LocalFluentCoolMicaState.current
+                NativeSettingsSegmentedGroup {
+                    item(key = "ui-style") {
+                        UiStyleSettingItem(
+                            title = stringResource(R.string.settings_ui_style_title),
+                            description = stringResource(R.string.settings_ui_style_description),
+                            items = styles.map { stringResource(it.settingsStyleLabelRes()) },
+                            selectedIndex = styles.indexOf(uiMode),
+                            onItemSelected = { onUiModeChange(styles[it]) },
+                        )
+                    }
+                    item(key = "fluent-cool-mica") {
+                        SettingsSwitchItem(
+                            SettingsSwitchRow(
+                                titleRes = R.string.settings_fluent_cool_mica_title,
+                                summaryRes = R.string.settings_fluent_cool_mica_summary,
+                                icon = Icons.Rounded.Palette,
+                                checked = coolMicaState.enabled,
+                                onCheckedChange = coolMicaState.onEnabledChange,
+                            ),
+                        )
+                    }
+                }
+            } else {
+                SettingsGroup {
+                    UiStyleSettingItem(
+                        title = stringResource(R.string.settings_ui_style_title),
+                        description = stringResource(R.string.settings_ui_style_description),
+                        items = styles.map { stringResource(it.settingsStyleLabelRes()) },
+                        selectedIndex = styles.indexOf(uiMode),
+                        onItemSelected = { onUiModeChange(styles[it]) },
+                    )
+                }
+            }
+        }
+    }
+    val language: @Composable () -> Unit = {
+        SettingsSection(title = stringResource(R.string.settings_section_language)) {
+            val languages = AppLanguage.entries
             SettingsGroup {
-                UiStyleSettingItem(
-                    title = stringResource(R.string.settings_ui_style_title),
-                    description = stringResource(R.string.settings_ui_style_description),
-                    items = styles.map { it.duckStyleLabel },
-                    selectedIndex = styles.indexOf(uiMode),
-                    onItemSelected = { onUiModeChange(styles[it]) },
+                LanguageSettingItem(
+                    title = stringResource(R.string.settings_language_title),
+                    description = stringResource(R.string.settings_language_description),
+                    items = languages.map { stringResource(it.settingsLanguageLabelRes()) },
+                    selectedIndex = languages.indexOf(uiState.appLanguage),
+                    onItemSelected = { onAppLanguageChange(languages[it]) },
                 )
             }
         }
@@ -153,8 +204,9 @@ private fun SettingsPage(
     }
     val network: @Composable () -> Unit = {
         SettingsSection(title = stringResource(R.string.settings_section_network)) {
-            SettingsGroup {
-                SettingsSwitchItem(controlRows.gitHubAcceleration)
+            NativeSettingsSegmentedGroup {
+                item(key = "github-acceleration") { SettingsSwitchItem(controlRows.gitHubAcceleration) }
+                item(key = "automatic-update-checks") { SettingsSwitchItem(controlRows.automaticUpdateChecks) }
             }
         }
     }
@@ -168,6 +220,7 @@ private fun SettingsPage(
     if (glass) {
         GlasmioLazyPage(contentPadding = scaffoldPadding, modifier = modifier, sectionSpacing = spacing.settingsGlasmioSectionGap) {
             boundedItem(key = "appearance", maxWidth = 720.dp) { appearance() }
+            boundedItem(key = "language", maxWidth = 720.dp) { language() }
             boundedItem(key = "detection", maxWidth = 720.dp) { detection() }
             boundedItem(key = "network", maxWidth = 720.dp) { network() }
             boundedItem(key = "important", maxWidth = 720.dp) { ImportantSection() }
@@ -191,6 +244,7 @@ private fun SettingsPage(
                     verticalArrangement = Arrangement.spacedBy(spacing.settingsMaterialSectionGap),
                 ) {
                     appearance()
+                    language()
                     detection()
                     network()
                     ImportantSection()

@@ -17,9 +17,13 @@
 
 package com.eltavine.duckdetector.features.tee.data.report
 
+import com.eltavine.duckdetector.core.copy.DomainCopyText
+
+import com.eltavine.duckdetector.features.tee.domain.copy.TeeText
 import com.eltavine.duckdetector.features.tee.domain.TeeReport
 import com.eltavine.duckdetector.features.tee.domain.TeeScanStage
 import com.eltavine.duckdetector.features.tee.domain.TeeSignalLevel
+import com.eltavine.duckdetector.features.tee.domain.copy.TeeReportCopy
 
 class TeeReportReducer(
     private val exportFormatter: TeeExportFormatter = TeeExportFormatter(),
@@ -58,6 +62,7 @@ class TeeReportReducer(
                 strongBoxCertificatePathUnavailable(artifacts) ||
                 artifacts.isolatedVbmeta.state == IsolatedVbmetaState.UNAVAILABLE ||
                 artifacts.soter.coverageLimited ||
+                artifacts.operationErrorPath.coverageLimited ||
                 (artifacts.binderHookBootstrap.executed && !artifacts.binderHookBootstrap.hookInstalled) ||
                 (artifacts.binderChainConsistency.executed && !artifacts.binderChainConsistency.coverageComplete) ||
                 (artifacts.binderPatchMode.executed && (!artifacts.binderPatchMode.hookInstalled ||
@@ -66,20 +71,30 @@ class TeeReportReducer(
                 artifacts.pairConsistency.signingFailed ||
                 artifacts.oversizedChallenge.inconclusiveSizes.isNotEmpty() ||
                 (!artifacts.oversizedChallenge.executed && artifacts.oversizedChallenge.detail.startsWith("Normal-length"))
+        val summary = summaryFor(
+            verdict = verdict,
+            artifacts = artifacts,
+            policyHardIndicators = policyHardIndicators,
+            policySoftIndicators = policySoftIndicators,
+            supplementaryIndicators = supplementaryIndicators,
+            nativeProbesAvailable = nativeProbesAvailable,
+            keystoreCoverageLimited = keystoreCoverageLimited,
+        )
+        val summaryCopy = summaryCopyFor(
+            verdict = verdict,
+            artifacts = artifacts,
+            policyHardIndicators = policyHardIndicators,
+            policySoftIndicators = policySoftIndicators,
+            supplementaryIndicators = supplementaryIndicators,
+            nativeProbesAvailable = nativeProbesAvailable,
+            keystoreCoverageLimited = keystoreCoverageLimited,
+        )
         val report = TeeReport(
             stage = TeeScanStage.READY,
             verdict = verdict,
             tier = effectiveTier,
             headline = headlineFor(verdict, supplementaryIndicators, nativeProbesAvailable, keystoreCoverageLimited),
-            summary = summaryFor(
-                verdict = verdict,
-                artifacts = artifacts,
-                policyHardIndicators = policyHardIndicators,
-                policySoftIndicators = policySoftIndicators,
-                supplementaryIndicators = supplementaryIndicators,
-                nativeProbesAvailable = nativeProbesAvailable,
-                keystoreCoverageLimited = keystoreCoverageLimited,
-            ),
+            summary = summary,
             collapsedSummary = collapsedSummaryFor(
                 verdict = verdict,
                 policyHardIndicators = policyHardIndicators,
@@ -118,6 +133,25 @@ class TeeReportReducer(
                 policySoftIndicators = policySoftIndicators,
                 supplementaryIndicators = supplementaryIndicators,
             )?.grant,
+            copy = TeeReportCopy(
+                headline = headlineCopyFor(
+                    verdict = verdict,
+                    supplementaryIndicators = supplementaryIndicators,
+                    nativeProbesAvailable = nativeProbesAvailable,
+                    keystoreCoverageLimited = keystoreCoverageLimited,
+                ),
+                summary = summaryCopy ?: DomainCopyText.Literal(summary),
+                trustSummary = trustSummaryCopyFor(artifacts),
+                collapsedSummary = collapsedSummaryCopyFor(
+                    verdict = verdict,
+                    policyHardIndicators = policyHardIndicators,
+                    policySoftIndicators = policySoftIndicators,
+                    supplementaryIndicators = supplementaryIndicators,
+                    nativeProbesAvailable = nativeProbesAvailable,
+                    keystoreCoverageLimited = keystoreCoverageLimited,
+                ),
+                failureMessage = artifacts.snapshot.errorMessage?.let(TeeText::Literal),
+            ),
         )
         return report.copy(exportText = exportFormatter.format(report))
     }
