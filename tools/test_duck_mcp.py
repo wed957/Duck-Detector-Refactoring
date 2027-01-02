@@ -196,6 +196,57 @@ class DuckMcpTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 dispatch_tool(name, {key: value}, factory)
 
+    def test_after_validation_and_non_dict_rpc_params_fail_closed(self):
+        factory = lambda _: FakeClient()
+        for bad_after in (True, False, -1, "1", 1.5):
+            with self.assertRaises(ValueError):
+                dispatch_tool("duck_watch_events", {"after": bad_after}, factory)
+        self.assertEqual({"cursor": {"newest_sequence": 1}, "events": []}, dispatch_tool("duck_watch_events", {"after": 0}, factory))
+
+        bad_params = handle_message({"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": ["not-a-dict"]}, factory)
+        self.assertEqual(-32602, bad_params["error"]["code"])
+        bad_args = handle_message(
+            {"jsonrpc": "2.0", "id": 22, "method": "tools/call", "params": {"name": "duck_status", "arguments": ["bad"]}},
+            factory,
+        )
+        self.assertEqual(-32602, bad_args["error"]["code"])
+
+    def test_chunqiu_malformed_xml_degrades_to_uiautomator_error(self):
+        client = DuckAdbClient(adb_path="adb")
+        responses = iter([
+            "versionCode=79 minSdk=26\nversionName=4.6.6",
+            "",
+            "UI hierchary dumped to: /data/local/tmp/.cq_ui_dump.xml",
+            "<hierarchy><node text='unclosed'",
+            "",
+        ])
+        client._run = lambda args, timeout=30.0: next(responses)  # type: ignore[method-assign]
+        rep = client.chunqiu_read_report(launch=False)
+        self.assertEqual([], rep["visible_texts"])
+        self.assertIn("uiautomator_error", rep)
+        self.assertTrue(rep["uiautomator_error"])
+
+    def test_scan_wait_ignores_stale_ready_until_sequence_advances(self):
+        client = DuckAdbClient(adb_path="adb")
+        seq_calls = iter([
+            {"cursor": {"newest_sequence": 10}, "events": []},
+            {"cursor": {"newest_sequence": 10}, "events": []},
+            {"cursor": {"newest_sequence": 11}, "events": [{"seq": 11}]},
+        ])
+        status_calls = iter([
+            {"attached": True, "detectors": [{"id": "selinux", "ready": True, "updated_at": 100}]},
+            {"attached": True, "detectors": [{"id": "selinux", "ready": True, "updated_at": 100}]},
+            {"attached": True, "detectors": [{"id": "selinux", "ready": True, "updated_at": 200}]},
+        ])
+        client.events = lambda after=0: next(seq_calls)  # type: ignore[method-assign]
+        client.status = lambda: next(status_calls)  # type: ignore[method-assign]
+        client._content = lambda *args, **kwargs: "Result: Bundle[{status=QUEUED, request_id=9, detectors=[selinux]}]"  # type: ignore[method-assign]
+        client.snapshot = lambda anomalies_only=False: {"detectors": [{"id": "selinux", "ready": True, "updated_at": 200}]}  # type: ignore[method-assign]
+
+        snap = client.scan(detector="selinux", wait=True, timeout=5.0, poll_interval=0.01)
+        self.assertEqual(200, snap["detectors"][0]["updated_at"])
+        self.assertEqual(9, snap["scan_request"]["request_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

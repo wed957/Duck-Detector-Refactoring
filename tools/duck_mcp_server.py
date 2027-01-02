@@ -140,6 +140,15 @@ def _validated_number(args: dict[str, Any], key: str, default: float, upper: flo
     return float(value)
 
 
+def _validated_int(args: dict[str, Any], key: str, default: int, minimum: int = 0) -> int:
+    value = args.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{key} must be an integer")
+    if value < minimum:
+        raise ValueError(f"{key} must be >= {minimum}")
+    return value
+
+
 def dispatch_tool(name: str, args: dict[str, Any], client_factory=_client) -> Any:
     cli = client_factory(args)
     if name == "duck_status":
@@ -155,7 +164,7 @@ def dispatch_tool(name: str, args: dict[str, Any], client_factory=_client) -> An
             timeout=_validated_number(args, "timeout", 90.0, 300.0),
         )
     if name == "duck_watch_events":
-        return cli.events(after=int(args.get("after", 0)))
+        return cli.events(after=_validated_int(args, "after", 0, minimum=0))
     if name == "duck_launch":
         return cli.launch(
             wait_attached=bool(args.get("wait_attached", True)),
@@ -183,9 +192,15 @@ def dispatch_resource(uri: str, client_factory=_client) -> str:
 def handle_message(msg: dict[str, Any], client_factory=_client) -> dict[str, Any] | None:
     method = msg.get("method")
     req_id = msg.get("id")
-    params = msg.get("params") or {}
     if req_id is None:
         return None  # Notification; do not reply.
+    raw_params = msg.get("params")
+    if raw_params is None:
+        params: dict[str, Any] = {}
+    elif isinstance(raw_params, dict):
+        params = raw_params
+    else:
+        return _jsonrpc_error(-32602, "params must be an object", req_id)
     try:
         if method == "initialize":
             client_proto = params.get("protocolVersion") or PROTOCOL_VERSION
@@ -199,7 +214,14 @@ def handle_message(msg: dict[str, Any], client_factory=_client) -> dict[str, Any
         elif method == "tools/list":
             result = {"tools": TOOLS}
         elif method == "tools/call":
-            payload = dispatch_tool(params.get("name", ""), params.get("arguments") or {}, client_factory)
+            raw_arguments = params.get("arguments")
+            if raw_arguments is None:
+                arguments: dict[str, Any] = {}
+            elif isinstance(raw_arguments, dict):
+                arguments = raw_arguments
+            else:
+                return _jsonrpc_error(-32602, "arguments must be an object", req_id)
+            payload = dispatch_tool(params.get("name", ""), arguments, client_factory)
             text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, indent=2)
             result = {"content": [{"type": "text", "text": text}], "isError": False}
         elif method == "resources/list":

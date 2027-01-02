@@ -171,17 +171,75 @@ class DuckAdbClient:
         poll_interval: float = 0.7,
     ) -> dict[str, Any]:
         det = validate_detector_id(detector)
+        initial_seq: int | None = None
+        initial_stamps: dict[str, Any] = {}
+        if wait:
+            try:
+                ev = self.events(after=0)
+                seq = (ev.get("cursor") or {}).get("newest_sequence")
+                if isinstance(seq, int) and not isinstance(seq, bool):
+                    initial_seq = seq
+            except RuntimeError:
+                pass
+            try:
+                pre_st = self.status()
+                for d in pre_st.get("detectors", []):
+                    did = d.get("id")
+                    if did:
+                        initial_stamps[did] = (
+                            d.get("updated_at")
+                            or d.get("timestamp")
+                            or d.get("last_updated_ms")
+                            or d.get("seq")
+                            or d.get("sequence")
+                        )
+            except RuntimeError:
+                pass
         raw = self._content("call", "--uri", AUTHORITY, "--method", "scan", "--arg", det)
         parsed = parse_bundle_output(raw)
         if not wait or parsed.get("status") != "QUEUED":
             return parsed
         deadline = time.monotonic() + timeout
         target_ids = set(parsed.get("detectors") or [])
+        saw_progress = False
         while time.monotonic() < deadline:
             st = self.status()
             detectors = st.get("detectors", [])
             relevant = [d for d in detectors if not target_ids or d.get("id") in target_ids]
-            if relevant and all(d.get("ready") for d in relevant):
+            if not relevant:
+                time.sleep(max(0.3, poll_interval))
+                continue
+            if any(not d.get("ready") for d in relevant):
+                saw_progress = True
+            if not saw_progress and initial_seq is not None:
+                try:
+                    ev_now = self.events(after=initial_seq)
+                    cur_seq = (ev_now.get("cursor") or {}).get("newest_sequence")
+                    if (
+                        isinstance(cur_seq, int)
+                        and not isinstance(cur_seq, bool)
+                        and cur_seq > initial_seq
+                    ) or ev_now.get("events"):
+                        saw_progress = True
+                except RuntimeError:
+                    pass
+            if not saw_progress and initial_stamps:
+                for d in relevant:
+                    did = d.get("id")
+                    if did in initial_stamps:
+                        cur_stamp = (
+                            d.get("updated_at")
+                            or d.get("timestamp")
+                            or d.get("last_updated_ms")
+                            or d.get("seq")
+                            or d.get("sequence")
+                        )
+                        if cur_stamp is not None and cur_stamp != initial_stamps[did]:
+                            saw_progress = True
+                            break
+            if all(d.get("ready") for d in relevant) and (
+                saw_progress or (initial_seq is None and not initial_stamps)
+            ):
                 snap = self.snapshot()
                 snap["scan_request"] = parsed
                 return snap
@@ -230,7 +288,7 @@ class DuckAdbClient:
                             if val and val not in seen:
                                 seen.add(val)
                                 texts.append(val)
-        except RuntimeError as exc:
+        except (RuntimeError, ET.ParseError) as exc:
             uiautomator_error = str(exc).strip()
         finally:
             try:
